@@ -1,0 +1,76 @@
+{
+    "displayName": "CGM",
+    "uuid": "ff009530-08c8-4b03-b9a1-b5cdbb9568da",
+    "sdkVersion": "3",
+    "projectType": "plugin",
+    "configPage": "src/config.html",
+    "usesPermissions": [
+        {
+            "name": "Internet",
+            "reason": "To read your glucose values from your Nightscout site",
+            "required": true
+        },
+        {
+            "name": "LocalNetwork",
+            "reason": "To read glucose values from the iPump-mini app on this phone"
+        }
+    ],
+    "plugin": {
+        "description": "Your current glucose reading from Nightscout or the iPump-mini iPhone app: value, delta, trend and reading time, for any watch face or app that shows health/glucose.",
+        "script": "src/plugin/index.js",
+        "sources": [
+            {
+                "category": "health",
+                "items": [
+                    "glucose"
+                ],
+                "properties": {
+                    "name": [
+                        "shortText"
+                    ],
+                    "glucose": [
+                        "shortText",
+                        "longText",
+                        "numericValue"
+                    ],
+                    "delta": [
+                        "shortText",
+                        "numericValue"
+                    ],
+                    "trend": [
+                        "shortText",
+                        "longText"
+                    ],
+                    "summary": [
+                        "shortText",
+                        "longText"
+                    ],
+                    "time": [
+                        "shortText",
+                        "timestamp"
+                    ],
+                    "status": [
+                        "shortText"
+                    ],
+                    "fallback": [
+                        "boolean"
+                    ]
+                },
+                "suggestedRefreshIntervalSec": 60
+            }
+        ]
+    },
+    "name": "cgm-plugin",
+    "shortName": "CGM",
+    "longName": "CGM",
+    "versionLabel": "1.0.0",
+    "companyName": "sgitaize",
+    "manifestVersion": 2,
+    "resources": {
+        "media": []
+    },
+    "watchapp": {
+        "watchface": false
+    },
+    "capabilities": []
+}
