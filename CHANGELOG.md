@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+- **CGM plugin** (`plugin/`): serves `health/glucose` (Nightscout / iPump-mini, fallback) to every plugin-ready watch face or app. Settings page in the Pebble app. PC tests `test/plugin.test.js`, emulator test `scripts/plugin_suite.sh`.
+- **Source `plugin`** in `js/cgm.js`: reads `health/glucose` from any installed plugin via `Pebble.subscribeToSource` (optional `pluginUuid`). Watch faces then need `manifestVersion` 2 with `usesPermissions` (Internet, LocalNetwork, Location for weather) – the default with SDK 4.44.
+- **Fix NO_APP after a pause:** time without requests (watch disconnected, Pebble app or JS suspended) no longer counts towards the 15 min; NO_APP also needs 3 misses in a row. Before, the first normal miss after such a pause showed OPEN APP and cleared the value. Same fix in the plugin.
+
 ## 1.1.0 (2026-10-18)
 Fixes the watch occasionally stopping to update or drifting out of the iPump-mini rhythm until the face was restarted.
 - **AppMessage queue** `require('./cgm').outbox(name)`: an unanswered `sendAppMessage` (phone app suspended mid-send) counts as failed after 10 s instead of blocking the queue for good; checked by a timer and on every send, since JS timers may be throttled. Retries, coalescing by key (`bg`, `wake`), max. 16 queued. Use it for all messages of the face.

@@ -1,0 +1,109 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CGM</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 16px -apple-system, system-ui, sans-serif; margin: 0; padding: 20px; max-width: 520px; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .hint { font-size: 13px; opacity: .7; margin: 0 0 16px; line-height: 1.4; }
+    label { display: block; font-size: 14px; margin: 14px 0 6px; font-weight: 600; }
+    input[type=text], input[type=password], select { width: 100%; box-sizing: border-box; padding: 10px 12px;
+      font-size: 15px; border-radius: 8px; border: 1px solid rgba(128,128,128,.4); background: transparent; color: inherit; }
+    .row { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 15px; }
+    .row label { margin: 0; font-weight: 400; }
+    button { margin-top: 20px; width: 100%; padding: 12px 16px; font-size: 16px; border-radius: 8px; border: 0;
+             background: #0a7cff; color: #fff; }
+    #status { margin-top: 16px; padding: 10px 12px; border-radius: 8px; background: rgba(128,128,128,.15);
+              font-size: 14px; min-height: 20px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>CGM</h1>
+  <p class="hint" data-t="intro">Shows your glucose on every watch face or app that supports plugins (health/glucose).</p>
+
+  <label for="source" data-t="source">Data source</label>
+  <select id="source">
+    <option value="nightscout">Nightscout</option>
+    <option value="ipumpmini">iPump-mini (iPhone)</option>
+  </select>
+
+  <div id="omp">
+    <label for="ompUrl" data-t="ompUrl">iPump-mini server</label>
+    <input type="text" id="ompUrl" autocapitalize="off" autocomplete="off">
+    <div class="row"><input type="checkbox" id="ompFallback"><label for="ompFallback" data-t="fallback">Nightscout as fallback</label></div>
+  </div>
+
+  <div id="ns">
+    <label for="nsUrl" data-t="nsUrl">Nightscout URL</label>
+    <input type="text" id="nsUrl" placeholder="https://my-site.herokuapp.com" autocapitalize="off" autocomplete="off">
+    <label for="nsToken" data-t="nsToken">Token (optional)</label>
+    <input type="password" id="nsToken" autocapitalize="off" autocomplete="off">
+  </div>
+
+  <label for="units" data-t="units">Unit</label>
+  <select id="units">
+    <option value="mgdl">mg/dL</option>
+    <option value="mmol">mmol/L</option>
+  </select>
+
+  <button id="save" data-t="save">Save</button>
+  <div id="status" data-t="starting">Starting the CGM plugin…</div>
+
+<script>
+  var DE = {
+    intro: 'Zeigt deinen Glukosewert auf jedem Watchface und jeder App, die Plugins unterstützen (health/glucose).',
+    source: 'Datenquelle', ompUrl: 'iPump-mini-Server', fallback: 'Nightscout als Fallback',
+    nsUrl: 'Nightscout-URL', nsToken: 'Token (optional)', units: 'Einheit', save: 'Speichern',
+    starting: 'CGM-Plugin startet …', checking: 'Prüfe Verbindung …', saved: 'Gespeichert. Aktueller Wert: ',
+    NO_URL: 'Bitte eine Nightscout-URL eintragen.', NO_DATA: 'Server erreichbar, aber kein Wert.',
+    NO_CONN: 'Keine Verbindung – URL, Token und Berechtigungen prüfen.',
+    NO_APP: 'iPump-mini nicht erreichbar – App öffnen.'
+  };
+  var EN = { checking: 'Checking …', saved: 'Saved. Current reading: ', NO_URL: 'Please enter a Nightscout URL.',
+    NO_DATA: 'Server reachable, but no reading.', NO_CONN: 'No connection – check URL, token and permissions.',
+    NO_APP: 'iPump-mini unreachable – open the app.' };
+  var de = /^de/i.test(navigator.language || '');
+  function t(key) { return (de ? DE[key] : EN[key]) || key; }
+  if (de) document.querySelectorAll('[data-t]').forEach(function (el) { if (DE[el.dataset.t]) el.textContent = DE[el.dataset.t]; });
+
+  var $ = function (id) { return document.getElementById(id); };
+  function say(text) { $('status').textContent = text; }
+  function send(message) { return Pebble.sendMessage('plugin', message); }
+  function showSource() {
+    var omp = $('source').value === 'ipumpmini';
+    $('omp').hidden = !omp;
+    $('ns').hidden = omp && !$('ompFallback').checked;
+  }
+  $('source').onchange = showSource;
+  $('ompFallback').onchange = showSource;
+
+  function fill(s) {
+    $('source').value = s.source; $('nsUrl').value = s.nsUrl || ''; $('nsToken').value = s.nsToken || '';
+    $('ompUrl').value = s.ompUrl || ''; $('ompFallback').checked = !!s.ompFallback; $('units').value = s.units;
+    showSource();
+  }
+  function report(r) {
+    if (!r || r.error) { say(r ? r.error : '?'); return; }
+    say(r.status === 'OK' || r.status === 'OLD' ? t('saved') + r.text + (r.time ? ' (' + r.time + ')' : '') : t(r.status));
+  }
+
+  $('save').onclick = async function () {
+    say(t('checking'));
+    report(await send({ type: 'save', settings: {
+      source: $('source').value, nsUrl: $('nsUrl').value.trim(), nsToken: $('nsToken').value.trim(),
+      ompUrl: $('ompUrl').value.trim(), ompFallback: $('ompFallback').checked, units: $('units').value } }));
+  };
+
+  // The plugin only starts when this page opens: wait for it.
+  Pebble.addEventListener('ready', async function (event) {
+    if (event.target !== 'plugin') return;
+    fill((await send({ type: 'get' })).settings);
+    say('');
+  });
+</script>
+</body>
+</html>

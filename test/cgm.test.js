@@ -178,6 +178,110 @@ tests['ipump-mini: start() re-sends the stored schedule'] = function () {
   assert.ok(schedules[0] * 1000 + 25000 >= now, 'extrapolated to the current/next wake');
 };
 
+function statusCgm(statuses) {
+  global.Pebble = { sendAppMessage: function () {} };
+  return load()({
+    name: 't',
+    settings: function () { return { source: 'ipumpmini', ompUrl: 'http://127.0.0.1:17580', sensorMin: 5, sync: true, manualMin: 5 }; },
+    onReading: function () { statuses.push('OK'); },
+    onStatus: function (c) { statuses.push(c); }
+  });
+}
+
+tests['ipump-mini: no NO_APP after a pause without requests (disconnect, suspended JS)'] = function () {
+  setup();
+  var srv = ompServer({ phase: Math.floor(now / 1000) + 10, interval: 300, window: 25 });
+  server = srv;
+  var statuses = [], cgm = statusCgm(statuses);
+  cgm.start();
+  advance(10 * 60000);
+  assert.ok(statuses.indexOf('OK') >= 0);
+  srv.awake = function () { return false; };   // a window is missed (normal now and then) …
+  advance(5 * 60000);
+  timers = [];                 // … then JS suspended / watch disconnected: nothing runs for 25 min
+  advance(25 * 60000);         // the first request after the pause misses too (app asleep)
+  cgm.fetchNow();
+  advance(2 * 60000);
+  assert.strictEqual(statuses.indexOf('NO_APP'), -1, statuses.join(','));
+};
+
+tests['ipump-mini: NO_APP after 15 min of real misses'] = function () {
+  setup();
+  var srv = ompServer({ phase: Math.floor(now / 1000) + 10, interval: 300, window: 25 });
+  server = srv;
+  var statuses = [], cgm = statusCgm(statuses);
+  cgm.start();
+  advance(6 * 60000);
+  srv.awake = function () { return false; };   // app closed
+  advance(14 * 60000);
+  assert.strictEqual(statuses.indexOf('NO_APP'), -1, 'not before 15 min');
+  advance(8 * 60000);   // the first miss is at the next wake window, ~4 min after it closed
+  assert.ok(statuses.indexOf('NO_APP') >= 0, statuses.slice(-5).join(','));
+};
+
+function pluginCgm(seen, settings) {
+  var subs = [];
+  global.Pebble = { sendAppMessage: function () {},
+    subscribeToSource: function (cfg) { subs.push(cfg); return { unsubscribe: function () { cfg.gone = true; } }; } };
+  var cgm = load()({
+    name: 't',
+    settings: function () { return settings || { source: 'plugin', sensorMin: 5 }; },
+    onReading: function (r) { seen.push(r); },
+    onStatus: function (c) { seen.push(c); }
+  });
+  cgm.subs = subs;
+  return cgm;
+}
+
+tests['plugin: health/glucose readings reach onReading'] = function () {
+  setup();
+  var seen = [], cgm = pluginCgm(seen);
+  cgm.start();
+  assert.strictEqual(cgm.subs.length, 1);
+  assert.strictEqual(cgm.subs[0].category + '/' + cgm.subs[0].item, 'health/glucose');
+  var ts = Math.floor(now / 1000) - 120;
+  cgm.subs[0].onData({ instances: [{ instanceId: 'current', properties: {
+    glucose: { numericValue: { value: 142, unit: 'mg/dL' }, shortText: { text: '142' } },
+    delta: { numericValue: { value: -4 } }, trend: { longText: { text: 'FortyFiveDown' } },
+    time: { timestamp: { value: ts } }, status: { shortText: { text: 'OK' } }, fallback: { boolean: { value: true } } } }] });
+  var r = seen[0];
+  assert.strictEqual(r.sgvMgdl, 142); assert.strictEqual(r.deltaMgdl, -4);
+  assert.strictEqual(r.direction, 'FortyFiveDown'); assert.strictEqual(r.ageMin, 2);
+  assert.strictEqual(r.fallback, true); assert.strictEqual(r.stale, false);
+  cgm.subs[0].onData({ instances: [{ instanceId: 'current', properties: { status: { shortText: { text: 'NO_APP' } } } }] });
+  assert.strictEqual(seen[1], 'NO_APP');
+};
+
+tests['plugin: missing plugin = NO_URL, subscribes again after 5 min'] = function () {
+  setup();
+  var seen = [], cgm = pluginCgm(seen);
+  cgm.start();
+  cgm.subs[0].onError({ code: 'PLUGIN_UNAVAILABLE', message: 'No plugin' });
+  assert.deepStrictEqual(seen, ['NO_URL']);
+  advance(5 * 60000 + 1000);
+  assert.strictEqual(cgm.subs.length, 2);
+  assert.ok(cgm.subs[0].gone, 'old subscription ended');
+};
+
+tests['plugin: watch watchdog resubscribes only when readings stopped'] = function () {
+  setup();
+  var cgm = pluginCgm([]);
+  cgm.start();
+  cgm.fetchNow();
+  assert.strictEqual(cgm.subs.length, 1, 'fresh subscription kept');
+  advance(7 * 60000);
+  cgm.fetchNow();
+  assert.strictEqual(cgm.subs.length, 2);
+};
+
+tests['plugin: other sources do not subscribe'] = function () {
+  setup();
+  server = { handle: function () {} };
+  var cgm = pluginCgm([], { source: 'nightscout', nsUrl: 'https://ns.example', sensorMin: 5 });
+  cgm.start();
+  assert.strictEqual(cgm.subs.length, 0);
+};
+
 var failed = 0;
 Object.keys(tests).forEach(function (name) {
   try { tests[name](); process.stdout.write('ok   ' + name + '\n'); }

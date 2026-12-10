@@ -1,0 +1,14 @@
+# project  configured on Wed Dec  9 20:04:43 2026 by
+# waf 2.1.4 (abi 20, python 30d0ff0 on linux)
+# using /home/claude/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/waf configure
+#
+----------------------------------------
+Setting top to
+/root/workspace/projects/pebble-cgm/repo/plugin
+----------------------------------------
+Setting out to
+/root/workspace/projects/pebble-cgm/repo/plugin/build
+----------------------------------------
+Checking for program 'webpack'
+/home/claude/.local/share/pebble-sdk/SDKs/current/node_modules/.bin/webpack
+find program=['webpack'] paths=['/home/claude/.local/share/pebble-sdk/SDKs/current/node_modules/.bin'] var='WEBPACK' -> ['/home/claude/.local/share/pebble-sdk/SDKs/current/node_modules/.bin/webpack']
