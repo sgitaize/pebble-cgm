@@ -162,6 +162,14 @@ tests['end to end: plugin envelope read by js/cgm.js'] = async function () {
   assert.strictEqual(seen[0].ageMin, 2);
 };
 
+tests['settings page: says which source failed'] = async function () {
+  var h = host({});
+  var r = await h.config({ type: 'save', settings: { source: 'ipumpmini', ompFallback: true, nsUrl: 'https://ns.example' } });
+  assert.strictEqual(r.status, 'NO_CONN');
+  assert.ok(/UNREACHABLE/.test(r.errors.ipumpmini), JSON.stringify(r.errors));
+  assert.ok(/UNREACHABLE/.test(r.errors.nightscout), JSON.stringify(r.errors));
+};
+
 (async function () {
   var failed = 0;
   for (var name of Object.keys(tests)) {
