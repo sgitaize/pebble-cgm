@@ -67,6 +67,15 @@ function parseDeltaMgdl(raw) {
   return (Math.abs(f) < 30 && String(raw).indexOf('.') >= 0) ? f * 18 : f;
 }
 
+// Why each source failed in this request (fresh per request), for the settings page.
+var errors = {};
+function describe(e) {
+  if (e && e.name === 'NotAllowedError') return 'PERMISSION';
+  if (e && e.noData) return 'NO_DATA';
+  var m = String((e && e.message) || e);
+  return /^HTTP|^timeout$/.test(m) ? m : 'UNREACHABLE (' + m + ')';
+}
+
 /** One reading from a Nightscout-compatible /pebble, or throws. */
 async function readPebble(url, timeoutMs) {
   var response = await withTimeout(fetch(url), timeoutMs);
@@ -104,16 +113,17 @@ async function current() {
     if (s.source === 'ipumpmini') {
       // Both at once: a request while iOS suspends the app is answered when it wakes,
       // so it gets most of the 20 s a plugin request may take.
-      var nsTry = s.ompFallback && ns ? readPebble(ns, 10000).catch(function () { return null; }) : null;
+      var nsTry = s.ompFallback && ns ? readPebble(ns, 10000).catch(function (e) { errors.nightscout = describe(e); return null; }) : null;
       try {
         reading = await readPebble(pebbleUrl(s.ompUrl || DEFAULTS.ompUrl), 15000);
       } catch (e) {
+        errors.ipumpmini = describe(e);
         reading = nsTry ? await nsTry : null;
         if (!reading) throw e;
         fallback = true;
       }
     } else if (ns) {
-      reading = await readPebble(ns, 15000);
+      try { reading = await readPebble(ns, 15000); } catch (e) { errors.nightscout = describe(e); throw e; }
     } else {
       return { status: 'NO_URL' };
     }
@@ -212,6 +222,16 @@ Pebble.registerSourceHandler(async function (request, respond) {
 });
 
 // ── Settings page ────────────────────────────────────────────────────────────
+/** Permission states the page can show ('granted' | 'prompt' | 'denied'); empty if unknown. */
+async function permissions(s) {
+  var out = {}, q = typeof Pebble !== 'undefined' && Pebble.permissions && Pebble.permissions.query;
+  if (!q) return out;
+  var host = (pebbleUrl(s.nsUrl) || '').replace(/^https?:\/\//, '').split(/[\/?:]/)[0];
+  try { if (host) out.internet = await Pebble.permissions.query('Internet/' + host); } catch (e) {}
+  try { if (s.source === 'ipumpmini') out.localNetwork = await Pebble.permissions.query('LocalNetwork'); } catch (e) {}
+  return out;
+}
+
 Pebble.registerConfigHandler(async function (message, respond) {
   var type = message && message.type;
   if (type === 'get') {
@@ -227,7 +247,8 @@ Pebble.registerConfigHandler(async function (message, respond) {
     if (type === 'save') Pebble.refreshSources([SOURCE]);
     var inst = instance(result).properties;
     respond({ status: result.status, text: inst.summary.longText.text,
-              time: inst.time ? inst.time.shortText.text : '' });
+              time: inst.time ? inst.time.shortText.text : '', errors: errors,
+              permissions: await permissions(settings()) });
   } else {
     respond({ error: 'unknown message' });
   }

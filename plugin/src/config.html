@@ -86,9 +86,23 @@
     $('ompUrl').value = s.ompUrl || ''; $('ompFallback').checked = !!s.ompFallback; $('units').value = s.units;
     showSource();
   }
+  var ERR_DE = { PERMISSION: 'keine Berechtigung', timeout: 'keine Antwort (Zeitüberschreitung)', NO_DATA: 'erreichbar, aber kein Wert' };
+  var ERR_EN = { PERMISSION: 'no permission', timeout: 'no answer (timeout)', NO_DATA: 'reachable, but no reading' };
+  function errText(e) { var m = de ? ERR_DE : ERR_EN; return m[e] || e; }
   function report(r) {
     if (!r || r.error) { say(r ? r.error : '?'); return; }
-    say(r.status === 'OK' || r.status === 'OLD' ? t('saved') + r.text + (r.time ? ' (' + r.time + ')' : '') : t(r.status));
+    var lines = [r.status === 'OK' || r.status === 'OLD' ? t('saved') + r.text + (r.time ? ' (' + r.time + ')' : '') : t(r.status)];
+    var e = r.errors || {}, p = r.permissions || {};
+    if (e.ipumpmini) lines.push('iPump-mini: ' + errText(e.ipumpmini) +
+      (de ? ' – zwischen Pumpen-Updates normal, die App ist nur ~30 s alle 5 min erreichbar.' : ' – normal between pump updates, the app is reachable ~30 s every 5 min.'));
+    if (e.nightscout) lines.push('Nightscout: ' + errText(e.nightscout));
+    var denied = [];
+    if (p.internet && p.internet !== 'granted') denied.push(de ? 'Internet' : 'Internet');
+    if (p.localNetwork && p.localNetwork !== 'granted') denied.push(de ? 'Lokales Netzwerk' : 'Local network');
+    if (denied.length || /PERMISSION/.test(JSON.stringify(e))) lines.push(de
+      ? 'Berechtigung fehlt' + (denied.length ? ' (' + denied.join(', ') + ')' : '') + ': auf der Plugin-Seite in der Pebble-App (Schild-Symbol) erlauben.'
+      : 'Permission missing' + (denied.length ? ' (' + denied.join(', ') + ')' : '') + ': allow it on the plugin page in the Pebble app (shield icon).');
+    $('status').innerText = lines.join('\n');
   }
 
   $('save').onclick = async function () {
