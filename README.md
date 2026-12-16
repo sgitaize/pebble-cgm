@@ -22,7 +22,7 @@ Used by [CasioCGM](https://github.com/sgitaize/casiocgm), [Nightscout-supercgm](
 
 | | |
 |---|---|
-| **Nightscout** (default) | `GET <url>/pebble` (token supported). The next fetch is planned from the reading's timestamp plus a **learned upload lag**, so the watch fetches right after a new value arrives instead of polling. |
+| **Nightscout** (default) | `GET <url>/pebble` (token supported) – a Nightscout site or a Nightscout-compatible server on the phone such as **Juggluco** or **xDrip+** (`127.0.0.1:17580`; without a scheme, local addresses get `http://`). The next fetch is planned from the reading's timestamp plus a **learned upload lag**, so the watch fetches right after a new value arrives instead of polling. |
 | **iPump-mini** (optional) | Reads the local Nightscout-compatible server of the [iPump-mini](https://github.com/sgitaize/iPump-mini) app on the same iPhone (`http://127.0.0.1:17580`), no internet needed. iOS only runs that app for ~25 s after each pump update; `/pebble` reports this **wake schedule** (`ompSync`) and the library fetches exactly then. |
 | **Fallback** | With iPump-mini as source, Nightscout can be used as a fallback – only after a missed wake window and at most every 4.5 min (internet costs battery). Values from the fallback are flagged so the face can show a small cloud. |
 | **Watch-driven wake** | PebbleKit JS timers are throttled while the phone app is in the background. The watch keeps reliable time, gets the next wake from JS and asks the phone exactly then. |

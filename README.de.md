@@ -22,7 +22,7 @@ Genutzt von [CasioCGM](https://github.com/sgitaize/casiocgm), [Nightscout-superc
 
 | | |
 |---|---|
-| **Nightscout** (Standard) | `GET <url>/pebble` (mit Token). Der nächste Abruf richtet sich nach dem Zeitstempel des Werts plus einer **gelernten Upload-Verzögerung** – die Uhr holt direkt nach einem neuen Wert, statt ständig zu fragen. |
+| **Nightscout** (Standard) | `GET <url>/pebble` (mit Token) – eine Nightscout-Seite oder ein Nightscout-kompatibler Server auf dem Handy wie **Juggluco** oder **xDrip+** (`127.0.0.1:17580`; ohne Schema bekommen lokale Adressen `http://`). Der nächste Abruf richtet sich nach dem Zeitstempel des Werts plus einer **gelernten Upload-Verzögerung** – die Uhr holt direkt nach einem neuen Wert, statt ständig zu fragen. |
 | **iPump-mini** (optional) | Liest den lokalen, Nightscout-kompatiblen Server der App [iPump-mini](https://github.com/sgitaize/iPump-mini) auf demselben iPhone (`http://127.0.0.1:17580`), ohne Internet. iOS lässt die App nach jedem Pumpen-Update nur ~25 s laufen; `/pebble` meldet diesen **Weckplan** (`ompSync`), und die Bibliothek fragt genau dann. |
 | **Ersatzquelle** | Mit iPump-mini als Quelle kann Nightscout einspringen – erst nach einem verpassten Weckfenster und höchstens alle 4,5 min (Internet kostet Akku). Ersatzwerte sind markiert, damit das Watchface eine kleine Wolke zeigen kann. |
 | **Weckruf von der Uhr** | Timer in PebbleKit JS werden gedrosselt, solange die Handy-App im Hintergrund ist. Die Uhr hält die Zeit zuverlässig, bekommt den nächsten Weckzeitpunkt vom JS und fragt das Handy genau dann. |

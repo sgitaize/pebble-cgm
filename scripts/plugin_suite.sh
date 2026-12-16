@@ -3,6 +3,8 @@
 # Usage: plugin_suite.sh <face-repo> <face-uuid> <face-config-key> <face-config-json> <out-dir> [platform]
 # Builds plugin/, installs plugin and face on a fresh emulator, Nightscout mock on 127.0.0.1:8765
 # (142, FortyFiveUp, +3, 2 min old). Expect: mock hits from the plugin, value on the face.
+# MOCK=juggluco: instead test/juggluco_mock.js on 127.0.0.1:17580 (Juggluco's /pebble format,
+# 142, Flat, +3, 2 min old) and the URL typed as in issue #1, without http://.
 export PATH=$HOME/.local/bin:$PATH PYTHONUNBUFFERED=1
 T=/root/workspace/projects/casiocgm/test
 LIB="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,11 +21,32 @@ db = dbm.dumb.open(path, "c"); db.clear(); db[key] = json.dumps(json.loads(cfg))
 PY
 }
 (cd "$LIB/plugin" && pebble build >/dev/null) || exit 1
-pkill -9 -x qemu-pebble; pkill -9 -f "[-]m pypkjs"; fuser -k 8765/tcp >/dev/null 2>&1; sleep 1
-pebble wipe >/dev/null 2>&1
-inject "$PLUGIN_UUID" cgm.settings.v1 '{"source":"nightscout","nsUrl":"http://127.0.0.1:8765","units":"mgdl"}'
+# Fresh emulator for $PLAT only: stop its qemu/pypkjs and drop its data. Emulators of other
+# platforms (other sessions) keep running – no pkill, no `pebble wipe`.
+python3 - "$PLAT" <<'PY'
+import json, os, signal, sys
+plat, path = sys.argv[1], "/tmp/pb-emulator.json"
+try: state = json.load(open(path))
+except Exception: sys.exit(0)
+for ver in state.pop(plat, {}).values():
+    for part in ("qemu", "pypkjs"):
+        try: os.kill(int(ver[part]["pid"]), signal.SIGKILL)
+        except Exception: pass
+json.dump(state, open(path, "w"), indent=4)
+PY
+ACTIVE=$(basename "$(readlink -f ~/.local/share/pebble-sdk/SDKs/current)")
+rm -rf ~/.local/share/pebble-sdk/"$ACTIVE"/"$PLAT"
+fuser -k 8765/tcp 17580/tcp >/dev/null 2>&1; sleep 1
+if [ "$MOCK" = juggluco ]; then
+  PORT=17580
+  inject "$PLUGIN_UUID" cgm.settings.v1 '{"source":"nightscout","nsUrl":"127.0.0.1:17580","units":"mgdl"}'
+  node "$LIB/test/juggluco_mock.js" $PORT 142 0.6 120 > "$OUT/ns.log" 2>&1 &
+else
+  PORT=8765
+  inject "$PLUGIN_UUID" cgm.settings.v1 '{"source":"nightscout","nsUrl":"http://127.0.0.1:8765","units":"mgdl"}'
+  python3 $T/mock_ns.py 8765 142 FortyFiveUp 3 2 > "$OUT/ns.log" 2>&1 &
+fi
 inject "$UUID" "$SKEY" "$CFG"
-python3 $T/mock_ns.py 8765 142 FortyFiveUp 3 2 > "$OUT/ns.log" 2>&1 &
 ( timeout 600 pebble install --emulator $PLAT "$LIB/plugin/build/plugin.pbw" > "$OUT/emu.log" 2>&1 ) & sleep 60
 pebble plugins --emulator $PLAT > "$OUT/plugins.txt" 2>&1
 ( timeout 120 pebble logs --emulator $PLAT > "$OUT/logs.log" 2>&1 ) &
@@ -32,4 +55,4 @@ sleep 40
 pebble screenshot --emulator $PLAT --no-open "$OUT/face.png" >/dev/null 2>&1
 echo "plugins: $(grep -c CGM "$OUT/plugins.txt") · mock hits: $(grep -c GET "$OUT/ns.log")"
 grep -i -E "plugin|cgm|glucose" "$OUT/logs.log" | head -20
-fuser -k 8765/tcp >/dev/null 2>&1
+fuser -k $PORT/tcp >/dev/null 2>&1

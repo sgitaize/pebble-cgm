@@ -1,7 +1,7 @@
 {
   "name": "cgm-plugin",
   "author": "sgitaize",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "keywords": [
     "pebble-plugin"
   ],
@@ -21,11 +21,11 @@
       },
       {
         "name": "LocalNetwork",
-        "reason": "To read glucose values from the iPump-mini app on this phone"
+        "reason": "To read glucose values from a server on this phone or your network: Juggluco, xDrip+ or the iPump-mini app"
       }
     ],
     "plugin": {
-      "description": "Your current glucose reading from Nightscout or the iPump-mini iPhone app: value, delta, trend and reading time, for any watch face or app that shows health/glucose.",
+      "description": "Your current glucose reading from Nightscout (also a local server such as Juggluco or xDrip+ on your phone) or the iPump-mini iPhone app: value, delta, trend and reading time, for any watch face or app that shows health/glucose.",
       "script": "src/plugin/index.js",
       "sources": [
         {

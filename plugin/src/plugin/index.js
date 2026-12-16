@@ -7,10 +7,11 @@
  * in localStorage. The host polls every suggestedRefreshIntervalSec (60 s) while
  * something is subscribed; validUntilMs tells it when the next reading is due.
  *
- * Sources (same as js/cgm.js): Nightscout GET <url>/pebble[?token=…], or the local
- * server of the iPump-mini iPhone app (http://127.0.0.1:17580), optionally with
- * Nightscout as fallback. Values are mg/dL in numericValue; texts use the unit set on
- * the settings page.
+ * Sources (same as js/cgm.js): Nightscout GET <url>/pebble?units=mg[&token=…] – a
+ * Nightscout site or a Nightscout-compatible server on the phone (Juggluco, xDrip+:
+ * http://127.0.0.1:17580, permission LocalNetwork) –, or the local server of the
+ * iPump-mini iPhone app (http://127.0.0.1:17580), optionally with Nightscout as fallback.
+ * Values are mg/dL in numericValue; texts use the unit set on the settings page.
  */
 
 var SETTINGS_KEY = 'cgm.settings.v1';
@@ -47,13 +48,51 @@ function withTimeout(promise, ms) {
   });
 }
 
+/**
+ * True for hosts the Pebble app counts as local network (permission LocalNetwork, not
+ * Internet): localhost, private and link-local IPv4/IPv6, .local/.home.arpa/.internal.
+ * Same rules as the app's PluginNetworkPolicy.
+ */
+function isLocalHost(host) {
+  host = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host) return false;
+  if (host === 'localhost' || /\.(localhost|local|home\.arpa|internal)$/.test(host)) return true;
+  if (host.indexOf(':') >= 0) {
+    var v4 = /::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host);
+    if (v4) return isLocalHost(v4[1]);
+    return host === '::1' || host === '::' || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host);
+  }
+  var b = host.split('.').map(Number);
+  if (b.length !== 4 || b.some(function (x) { return !(x >= 0 && x <= 255); })) return false;
+  return b[0] === 10 || b[0] === 127 || b[0] === 0 || (b[0] === 192 && b[1] === 168) ||
+         (b[0] === 172 && b[1] >= 16 && b[1] <= 31) || (b[0] === 169 && b[1] === 254) ||
+         (b[0] === 100 && b[1] >= 64 && b[1] <= 127);
+}
+function hostOf(url) {
+  var m = /^[a-z]+:\/\/(\[[^\]]*\]|[^\/?#:]*)/i.exec(url || '');
+  return m ? m[1] : '';
+}
+
+/**
+ * <base>/pebble?units=mg[&token=…]. Without a scheme: http:// for a local server (Juggluco,
+ * xDrip+, iPump-mini serve plain HTTP on 127.0.0.1:17580), https:// otherwise. A pasted API
+ * path (/api/v1/…, /sgv.json) is cut back to the base. units=mg: Juggluco and Nightscout
+ * then send mg/dL (Juggluco's bgdelta is mg/dL even in mmol mode).
+ */
 function pebbleUrl(base, token) {
-  var url = String(base || '').trim().replace(/\/$/, '');
+  var url = String(base || '').trim();
   if (url.length < 4) return null;
-  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  if (url.indexOf('/pebble') < 0) url += '/pebble';
-  if (token && url.indexOf('token=') < 0) url += (url.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(token);
-  return url;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
+    var host = url.replace(/^\/\//, '').split(/[\/?#]/)[0].replace(/:\d+$/, '');
+    url = (isLocalHost(host) ? 'http://' : 'https://') + url.replace(/^\/\//, '');
+  }
+  url = url.replace(/#.*$/, '');
+  var q = url.indexOf('?'), query = q >= 0 ? url.slice(q + 1) : '';
+  url = (q >= 0 ? url.slice(0, q) : url).replace(/\/(api\/v\d+\/.*|sgv\.json|pebble\/?)$/i, '').replace(/\/+$/, '') + '/pebble';
+  var params = query ? query.split('&').filter(Boolean) : [];
+  if (!params.some(function (p) { return /^units=/i.test(p); })) params.unshift('units=mg');
+  if (token && !params.some(function (p) { return /^token=/i.test(p); })) params.push('token=' + encodeURIComponent(token));
+  return url + '?' + params.join('&');
 }
 
 function parseSgvMgdl(raw) {
@@ -61,10 +100,15 @@ function parseSgvMgdl(raw) {
   if (!isFinite(f) || f <= 0) return NaN;
   return f < 40 ? Math.round(f * 18) : Math.round(f);   // auto-detect mmol
 }
-function parseDeltaMgdl(raw) {
+/**
+ * The delta is in the reading's unit: mg/dL with an mg/dL reading (Juggluco sends "1.00",
+ * Nightscout "2.5"), mmol/L only with an mmol/L reading (xDrip+ "0.1").
+ */
+function parseDeltaMgdl(raw, sgvRaw) {
   var f = parseFloat(raw);
   if (!isFinite(f)) return NaN;
-  return (Math.abs(f) < 30 && String(raw).indexOf('.') >= 0) ? f * 18 : f;
+  var mmol = parseFloat(sgvRaw) < 40;
+  return mmol ? Math.round(f * 18 * 10) / 10 : f;
 }
 
 // Why each source failed in this request (fresh per request), for the settings page.
@@ -99,7 +143,7 @@ async function readPebble(url, timeoutMs) {
     save(SYNC_KEY, { next: parseInt(data.ompSync.nextWake, 10) - offsetMs,
                      interval: Math.max(60, parseInt(data.ompSync.intervalSec, 10) || 300) * 1000 });
   }
-  return { sgv: sgv, delta: parseDeltaMgdl(bg.bgdelta), direction: String(bg.direction || bg.trend || ''),
+  return { sgv: sgv, delta: parseDeltaMgdl(bg.bgdelta, bg.sgv || bg.glucose || bg.value), direction: String(bg.direction || bg.trend || ''),
            ts: ts || Math.floor((Date.now() + offsetMs) / 1000), fetchedAt: Date.now() };
 }
 
@@ -226,9 +270,19 @@ Pebble.registerSourceHandler(async function (request, respond) {
 async function permissions(s) {
   var out = {}, q = typeof Pebble !== 'undefined' && Pebble.permissions && Pebble.permissions.query;
   if (!q) return out;
-  var host = (pebbleUrl(s.nsUrl) || '').replace(/^https?:\/\//, '').split(/[\/?:]/)[0];
-  try { if (host) out.internet = await Pebble.permissions.query('Internet/' + host); } catch (e) {}
-  try { if (s.source === 'ipumpmini') out.localNetwork = await Pebble.permissions.query('LocalNetwork'); } catch (e) {}
+  // Every server this setup talks to: a local one (Juggluco, xDrip+, iPump-mini) needs
+  // LocalNetwork, anything else Internet/<host>.
+  var urls = [];
+  if (s.source === 'ipumpmini') urls.push(pebbleUrl(s.ompUrl || DEFAULTS.ompUrl));
+  if (s.source !== 'ipumpmini' || s.ompFallback) urls.push(pebbleUrl(s.nsUrl));
+  for (var i = 0; i < urls.length; i++) {
+    var host = hostOf(urls[i]).replace(/^\[|\]$/g, '').toLowerCase();
+    if (!host) continue;
+    try {
+      if (isLocalHost(host)) out.localNetwork = await Pebble.permissions.query('LocalNetwork');
+      else out.internet = await Pebble.permissions.query('Internet/' + host);
+    } catch (e) {}
+  }
   return out;
 }
 

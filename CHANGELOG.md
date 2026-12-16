@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.2.0 (unreleased)
+- **Local Nightscout servers (Juggluco, xDrip+) – [#1](https://github.com/sgitaize/pebble-cgm/issues/1):** a URL without a scheme now gets `http://` for local addresses (`127.0.0.1:17580`, `localhost`, LAN, `.local`) instead of `https://`, which Juggluco's plain-HTTP server can't answer. A pasted API path (`/api/v1/entries.json`, `/sgv.json`) is cut back to the base. Requests ask for `units=mg`.
+- **Fix delta from Juggluco:** its `bgdelta` is mg/dL with two decimals (`"3.00"`) even in mmol mode; it was taken for mmol/L and multiplied by 18. The delta's unit now follows the reading's unit. Plugin and `js/cgm.js`.
+- **Plugin 1.0.2:** the settings page checks the permission each server needs (*Local network* for the phone/LAN, *Internet* for a site) and explains HTTP 401/403 (token/API secret). The source is now called *Nightscout / Other*, with a hint for Juggluco/xDrip+ on the phone. Tests against `test/juggluco_mock.js`, a server reproducing Juggluco's `/pebble` from its source; emulator run with `MOCK=juggluco scripts/plugin_suite.sh`.
 - **CGM plugin** (`plugin/`): serves `health/glucose` (Nightscout / iPump-mini, fallback) to every plugin-ready watch face or app. Settings page in the Pebble app. PC tests `test/plugin.test.js`, emulator test `scripts/plugin_suite.sh`.
 - **Source `plugin`** in `js/cgm.js`: reads `health/glucose` from any installed plugin via `Pebble.subscribeToSource` (optional `pluginUuid`). Watch faces then need `manifestVersion` 2 with `usesPermissions` (Internet, LocalNetwork, Location for weather) – the default with SDK 4.44.
 - **Fix NO_APP after a pause:** time without requests (watch disconnected, Pebble app or JS suspended) no longer counts towards the 15 min; NO_APP also needs 3 misses in a row. Before, the first normal miss after such a pause showed OPEN APP and cleared the value. Same fix in the plugin.

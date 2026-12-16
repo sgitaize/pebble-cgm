@@ -8,8 +8,14 @@ var assert = require('assert');
 var SCRIPT = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'src', 'plugin', 'index.js'), 'utf8');
 var NOW = Date.now();
 
+var juggluco = require('./juggluco_mock.js');
+
 // One host per test: a fresh script run per request, as the Pebble app does, sharing localStorage.
-function host(routes) {
+// routes: { urlPrefix: body } or, for a real HTTP server, { net: true }. opts.permissions:
+// granted permission keys; set = the network gate of the Pebble app (PluginNetworkPolicy):
+// a local host needs LocalNetwork, anything else Internet (or Internet/<host>).
+function host(routes, opts) {
+  opts = opts || {};
   var store = {}, refreshed = [];
   var h = { store: store, refreshed: refreshed, logs: [] };
   function run() {
@@ -21,6 +27,21 @@ function host(routes) {
                       setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
       fetch: function (url) {
         h.lastUrl = url;
+        h.urls = (h.urls || []).concat(url);
+        if (opts.permissions) {
+          var hostName = new URL(url).hostname.replace(/^\[|\]$/g, '');
+          var local = /^(localhost|127\.|10\.|192\.168\.|::1$)/.test(hostName);
+          var need = local ? ['LocalNetwork'] : ['Internet', 'Internet/' + hostName];
+          if (!need.some(function (k) { return opts.permissions.indexOf(k) >= 0; })) {
+            var denied = new Error('fetch not allowed: ' + url); denied.name = 'NotAllowedError';
+            return Promise.reject(denied);
+          }
+        }
+        if (routes.net) {
+          return global.fetch(url).then(function (r) {
+            return { ok: r.ok, status: r.status, json: function () { return r.json(); } };
+          }, function () { throw new TypeError('fetch failed: ' + url); });
+        }
         var route = Object.keys(routes).filter(function (k) { return url.indexOf(k) === 0; })[0];
         if (!route) return Promise.reject(new TypeError('fetch failed'));
         var body = routes[route];
@@ -30,7 +51,13 @@ function host(routes) {
       Pebble: {
         registerSourceHandler: function (fn) { handlers.source = fn; },
         registerConfigHandler: function (fn) { handlers.config = fn; },
-        refreshSources: function (keys) { refreshed.push(keys.join(',')); }
+        refreshSources: function (keys) { refreshed.push(keys.join(',')); },
+        permissions: opts.permissions && { query: function (key) {
+          h.queried = (h.queried || []).concat(key);
+          var granted = opts.permissions.indexOf(key) >= 0 ||
+            (/^Internet\//.test(key) && opts.permissions.indexOf('Internet') >= 0);
+          return Promise.resolve(granted ? 'granted' : 'prompt');
+        } }
       }
     };
     vm.runInNewContext(SCRIPT, ctx);
@@ -58,7 +85,7 @@ var tests = {};
 tests['Nightscout reading becomes health/glucose'] = async function () {
   var h = host({ 'https://ns.example/pebble': ns(142, 3, 'FortyFiveUp', 120) });
   await h.config({ type: 'save', settings: { nsUrl: 'ns.example', nsToken: 'abc' } });
-  assert.ok(h.lastUrl.indexOf('https://ns.example/pebble?token=abc') === 0, h.lastUrl);
+  assert.strictEqual(h.lastUrl, 'https://ns.example/pebble?units=mg&token=abc');
   var env = await h.read(), p = props(env);
   assert.strictEqual(p.glucose.shortText.text, '142');
   assert.strictEqual(p.glucose.numericValue.value, 142);
@@ -168,6 +195,147 @@ tests['settings page: says which source failed'] = async function () {
   assert.strictEqual(r.status, 'NO_CONN');
   assert.ok(/UNREACHABLE/.test(r.errors.ipumpmini), JSON.stringify(r.errors));
   assert.ok(/UNREACHABLE/.test(r.errors.nightscout), JSON.stringify(r.errors));
+};
+
+// ── Issue #1: Juggluco (local Nightscout server on the phone) ────────────────
+// The server is test/juggluco_mock.js: /pebble exactly as Juggluco's watchserver.cpp builds it.
+async function withJuggluco(o, fn) {
+  var m = await juggluco.start(o);
+  try { return await fn(m, m.server.address().port); } finally { m.server.close(); }
+}
+
+tests['Juggluco: 127.0.0.1:<port> without http:// works (issue #1)'] = async function () {
+  await withJuggluco({ readings: [{ mgdl: 142, perMin: 0.6, agoSec: 120 }] }, async function (m, port) {
+    var h = host({ net: true }, { permissions: ['LocalNetwork'] });
+    var r = await h.config({ type: 'save', settings: { nsUrl: '127.0.0.1:' + port } });
+    assert.strictEqual(r.status, 'OK', JSON.stringify(r));
+    assert.strictEqual(h.lastUrl, 'http://127.0.0.1:' + port + '/pebble?units=mg');
+    var p = props(await h.read());
+    assert.strictEqual(p.glucose.numericValue.value, 142);
+    assert.strictEqual(p.delta.shortText.text, '+3');          // Juggluco "3.00" is mg/dL, not mmol
+    assert.strictEqual(p.delta.numericValue.value, 3);
+    assert.strictEqual(p.trend.longText.text, 'Flat');
+    assert.strictEqual(p.status.shortText.text, 'OK');
+    assert.ok(m.hits.every(function (x) { return x.status === 200; }), JSON.stringify(m.hits));
+  });
+};
+
+tests['Juggluco: localhost and http://…/api/v1/entries.json are accepted too'] = async function () {
+  await withJuggluco({ readings: [{ mgdl: 98, perMin: -1.2, agoSec: 60 }] }, async function (m, port) {
+    var urls = ['localhost:' + port, 'http://127.0.0.1:' + port + '/', 'http://127.0.0.1:' + port + '/api/v1/entries.json?count=1',
+                'http://localhost:' + port + '/sgv.json', 'http://127.0.0.1:' + port + '/pebble'];
+    for (var i = 0; i < urls.length; i++) {
+      var h = host({ net: true }, { permissions: ['LocalNetwork'] });
+      var r = await h.config({ type: 'save', settings: { nsUrl: urls[i] } });
+      assert.strictEqual(r.status, 'OK', urls[i] + ' → ' + h.lastUrl + ' ' + JSON.stringify(r));
+      var p = props(await h.read());
+      assert.strictEqual(p.glucose.shortText.text, '98', urls[i]);
+      assert.strictEqual(p.delta.shortText.text, '-6', urls[i]);
+      assert.strictEqual(p.trend.longText.text, 'FortyFiveDown', urls[i]);
+    }
+  });
+};
+
+tests['Juggluco in mmol/L mode: mg/dL numbers, mmol texts, right delta'] = async function () {
+  await withJuggluco({ mmol: true, readings: [{ mgdl: 180, perMin: 2.2, agoSec: 30 }] }, async function (m, port) {
+    var h = host({ net: true }, { permissions: ['LocalNetwork'] });
+    await h.config({ type: 'save', settings: { nsUrl: '127.0.0.1:' + port, units: 'mmol' } });
+    var p = props(await h.read());
+    assert.strictEqual(p.glucose.numericValue.value, 180);
+    assert.strictEqual(p.glucose.shortText.text, '10.0');
+    assert.strictEqual(p.delta.numericValue.value, 11);        // 2.2 mg/dL/min × 5
+    assert.strictEqual(p.delta.shortText.text, '+0.6');
+    assert.strictEqual(p.trend.longText.text, 'SingleUp');
+  });
+};
+
+tests['Juggluco: a URL that asks for units=mmol is still read right'] = async function () {
+  await withJuggluco({ readings: [{ mgdl: 144, perMin: 0, agoSec: 30 }] }, async function (m, port) {
+    var h = host({ net: true }, { permissions: ['LocalNetwork'] });
+    await h.config({ type: 'save', settings: { nsUrl: 'http://127.0.0.1:' + port + '/pebble?units=mmol' } });
+    assert.ok(/units=mmol/.test(h.lastUrl) && !/units=mg/.test(h.lastUrl), h.lastUrl);
+    var p = props(await h.read());
+    assert.strictEqual(p.glucose.numericValue.value, 144);    // "8.0" mmol/L → 144
+    assert.strictEqual(p.delta.numericValue.value, 0);
+  });
+};
+
+tests['Juggluco with API secret: token works, missing token says HTTP 403'] = async function () {
+  await withJuggluco({ secret: 'pebble-secret-1', readings: [{ mgdl: 120, perMin: 0.2, agoSec: 60 }] }, async function (m, port) {
+    var h = host({ net: true }, { permissions: ['LocalNetwork'] });
+    var r = await h.config({ type: 'save', settings: { nsUrl: '127.0.0.1:' + port, nsToken: 'pebble-secret-1' } });
+    assert.strictEqual(r.status, 'OK', JSON.stringify(r));
+    assert.strictEqual(props(await h.read()).glucose.shortText.text, '120');
+    var h2 = host({ net: true }, { permissions: ['LocalNetwork'] });
+    var r2 = await h2.config({ type: 'save', settings: { nsUrl: '127.0.0.1:' + port } });
+    assert.strictEqual(r2.status, 'NO_CONN');
+    assert.strictEqual(r2.errors.nightscout, 'HTTP 403');
+  });
+};
+
+tests['Juggluco without readings yet: NO_DATA'] = async function () {
+  await withJuggluco({ readings: [] }, async function (m, port) {
+    var h = host({ net: true }, { permissions: ['LocalNetwork'] });
+    var r = await h.config({ type: 'save', settings: { nsUrl: '127.0.0.1:' + port } });
+    assert.strictEqual(r.status, 'NO_DATA');
+  });
+};
+
+tests['local server without LocalNetwork: settings page names that permission'] = async function () {
+  await withJuggluco({ readings: [{ mgdl: 142, perMin: 0.6, agoSec: 120 }] }, async function (m, port) {
+    var h = host({ net: true }, { permissions: ['Internet'] });
+    var r = await h.config({ type: 'save', settings: { nsUrl: '127.0.0.1:' + port } });
+    assert.strictEqual(r.status, 'NO_CONN');
+    assert.strictEqual(r.errors.nightscout, 'PERMISSION');
+    assert.strictEqual(r.permissions.localNetwork, 'prompt');
+    assert.strictEqual(r.permissions.internet, undefined);
+    assert.deepStrictEqual(h.queried, ['LocalNetwork']);
+    assert.strictEqual(m.hits.length, 0);                     // blocked before reaching the server
+  });
+};
+
+tests['Nightscout site: permission check asks Internet/<host>'] = async function () {
+  var h = host({ 'https://ns.example/pebble': ns(110, 2, 'Flat', 60) }, { permissions: ['Internet/ns.example'] });
+  var r = await h.config({ type: 'save', settings: { nsUrl: 'ns.example' } });
+  assert.strictEqual(r.status, 'OK');
+  assert.deepStrictEqual(h.queried, ['Internet/ns.example']);
+  assert.strictEqual(r.permissions.internet, 'granted');
+};
+
+tests['iPump-mini + local Nightscout fallback: both checked as LocalNetwork'] = async function () {
+  var h = host({}, { permissions: [] });
+  var r = await h.config({ type: 'save', settings: { source: 'ipumpmini', ompFallback: true, nsUrl: '192.168.1.20:17580' } });
+  assert.deepStrictEqual(h.queried, ['LocalNetwork', 'LocalNetwork']);
+  assert.strictEqual(r.permissions.localNetwork, 'prompt');
+  assert.strictEqual(r.errors.ipumpmini, 'PERMISSION');
+};
+
+tests['delta units: xDrip+ mmol "0.1" stays mmol, Nightscout mg/dL "2.5" stays mg/dL'] = async function () {
+  var h = host({ 'http://127.0.0.1:17580/pebble': { status: [{ now: NOW }], bgs: [{ sgv: '5.6', bgdelta: '0.1', direction: 'Flat', datetime: NOW - 60000 }] } });
+  await h.config({ type: 'save', settings: { nsUrl: 'http://127.0.0.1:17580' } });
+  var p = props(await h.read());
+  assert.strictEqual(p.glucose.numericValue.value, 101);
+  assert.strictEqual(p.delta.numericValue.value, 1.8);
+  var h2 = host({ 'https://ns.example/pebble': ns(150, '2.5', 'Flat', 60) });
+  await h2.config({ type: 'save', settings: { nsUrl: 'https://ns.example' } });
+  assert.strictEqual(props(await h2.read()).delta.numericValue.value, 2.5);
+};
+
+tests['URLs: scheme only added when missing, token appended once'] = async function () {
+  var cases = [
+    ['my.ns.site', 'tok', 'https://my.ns.site/pebble?units=mg&token=tok'],
+    ['http://my.ns.site/', '', 'http://my.ns.site/pebble?units=mg'],
+    ['https://my.ns.site/pebble?token=x', 'tok', 'https://my.ns.site/pebble?units=mg&token=x'],
+    ['192.168.178.5:1337', '', 'http://192.168.178.5:1337/pebble?units=mg'],
+    ['phone.local:17580', '', 'http://phone.local:17580/pebble?units=mg'],
+    ['[::1]:17580', '', 'http://[::1]:17580/pebble?units=mg'],
+    ['8.8.8.8', '', 'https://8.8.8.8/pebble?units=mg']
+  ];
+  for (var i = 0; i < cases.length; i++) {
+    var h = host({});
+    await h.config({ type: 'save', settings: { nsUrl: cases[i][0], nsToken: cases[i][1] } });
+    assert.strictEqual(h.lastUrl, cases[i][2], cases[i][0]);
+  }
 };
 
 (async function () {

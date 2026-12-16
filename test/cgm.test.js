@@ -282,6 +282,68 @@ tests['plugin: other sources do not subscribe'] = function () {
   assert.strictEqual(cgm.subs.length, 0);
 };
 
+// ── Issue #1: Juggluco / local Nightscout-compatible servers ─────────────────
+var juggluco = require('./juggluco_mock.js');
+function nsCgm(seen, nsUrl, nsToken) {
+  return load()({
+    name: 't',
+    settings: function () { return { source: 'nightscout', nsUrl: nsUrl, nsToken: nsToken || '', sensorMin: 5 }; },
+    onReading: function (r) { seen.push(r); },
+    onStatus: function (c) { seen.push(c); }
+  });
+}
+function jugglucoServer(o) {
+  var srv = { urls: [] };
+  srv.handle = function (req) {
+    srv.urls.push(req.url);
+    var mmol = /units=mmol/.test(req.url) || (o.mmol && !/units=/.test(req.url));
+    var body = juggluco.pebbleBody({ mmol: mmol, now: now, readings: o.readings });
+    setTimeout(function () { req.status = 200; req.responseText = body; req.onload(); }, 50);
+  };
+  return srv;
+}
+
+tests['nightscout: Juggluco at 127.0.0.1:17580 without http:// (issue #1)'] = function () {
+  setup();
+  server = jugglucoServer({ readings: [{ mgdl: 142, perMin: 0.6, agoSec: 120 }] });
+  var seen = [], cgm = nsCgm(seen, '127.0.0.1:17580');
+  cgm.start();
+  advance(1000);
+  cgm.stop && cgm.stop();
+  assert.strictEqual(server.urls[0], 'http://127.0.0.1:17580/pebble?units=mg');
+  assert.strictEqual(seen[0].sgvMgdl, 142);
+  assert.strictEqual(seen[0].deltaMgdl, 3);                 // "3.00" mg/dL, was read as mmol (54)
+  assert.strictEqual(seen[0].direction, 'Flat');
+  assert.strictEqual(seen[0].ageMin, 2);
+};
+
+tests['nightscout: Juggluco set to mmol/L still gives mg/dL and the right delta'] = function () {
+  setup();
+  server = jugglucoServer({ mmol: true, readings: [{ mgdl: 180, perMin: -2.4, agoSec: 60 }] });
+  var seen = [], cgm = nsCgm(seen, 'localhost:17580', 'secret');
+  cgm.start();
+  advance(1000);
+  cgm.stop && cgm.stop();
+  assert.strictEqual(server.urls[0], 'http://localhost:17580/pebble?units=mg&token=secret');
+  assert.strictEqual(seen[0].sgvMgdl, 180);
+  assert.strictEqual(seen[0].deltaMgdl, -12);
+  assert.strictEqual(seen[0].direction, 'DoubleDown');
+};
+
+tests['pebbleUrl: schemes, pasted API paths, token'] = function () {
+  var u = load().pebbleUrl;
+  assert.strictEqual(u('my.ns.site', 't k'), 'https://my.ns.site/pebble?units=mg&token=t%20k');
+  assert.strictEqual(u('http://127.0.0.1:17580/api/v1/entries/sgv.json?count=1'), 'http://127.0.0.1:17580/pebble?units=mg&count=1');
+  assert.strictEqual(u('https://ns.example/pebble/'), 'https://ns.example/pebble?units=mg');
+  assert.strictEqual(u('10.0.0.2:17580'), 'http://10.0.0.2:17580/pebble?units=mg');
+  assert.strictEqual(u('172.32.0.1'), 'https://172.32.0.1/pebble?units=mg');
+  assert.strictEqual(u('abc'), null);
+  var local = load().isLocalHost;
+  ['localhost', '127.0.0.1', '192.168.1.2', '172.16.0.1', '169.254.1.1', '100.64.0.1', 'pi.local', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1']
+    .forEach(function (h) { assert.ok(local(h), h); });
+  ['example.com', '8.8.8.8', '172.32.0.1', '2001:db8::1', '127.1'].forEach(function (h) { assert.ok(!local(h), h); });
+};
+
 var failed = 0;
 Object.keys(tests).forEach(function (name) {
   try { tests[name](); process.stdout.write('ok   ' + name + '\n'); }

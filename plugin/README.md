@@ -3,6 +3,7 @@
 A Pebble plugin (Pebble app 2.0+, SDK 4.44+): your current glucose from Nightscout or the iPump-mini iPhone app, for **every** watch face or app that reads `health/glucose`.
 
 - Set it up once on its settings page (data source, Nightscout URL/token, iPump-mini server, fallback, unit).
+- **Local Nightscout servers** on the phone work too, e.g. **Juggluco** (Settings → Web server) or **xDrip+**: enter `127.0.0.1:17580` as Nightscout URL (the API secret, if set, as token) and allow **Local network** for the plugin in the Pebble app. Addresses on the phone or LAN need the *Local network* permission, Nightscout sites *Internet*; the settings page says which one is missing.
 - Runs only on the phone; the Pebble app polls it every 60 s while something is subscribed. `validUntilMs` says when the next reading is due.
 
 ## Reading it from a watch face (PebbleKit JS)
@@ -30,7 +31,8 @@ Without a reading only `name`, `status`, `glucose.shortText` (`---`) and `summar
 ## Build, test, publish
 ```sh
 cd plugin && pebble build                 # build/plugin.pbw (script + settings page, no watch binary)
-node ../test/plugin.test.js               # PC tests with a fake host
+node ../test/plugin.test.js               # PC tests with a fake host (incl. a Juggluco-format server)
 ../scripts/plugin_suite.sh <face-repo> …  # emulator: plugin + a face using source "plugin"
+MOCK=juggluco ../scripts/plugin_suite.sh …  # same against test/juggluco_mock.js on 127.0.0.1:17580
 pebble login && pebble publish            # first run creates the store listing (category, description)
 ```

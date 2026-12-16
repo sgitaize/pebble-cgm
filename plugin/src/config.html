@@ -27,7 +27,7 @@
 
   <label for="source" data-t="source">Data source</label>
   <select id="source">
-    <option value="nightscout">Nightscout</option>
+    <option value="nightscout" data-t="srcNs">Nightscout / Other</option>
     <option value="ipumpmini">iPump-mini (iPhone)</option>
   </select>
 
@@ -38,8 +38,9 @@
   </div>
 
   <div id="ns">
-    <label for="nsUrl" data-t="nsUrl">Nightscout URL</label>
+    <label for="nsUrl" data-t="nsUrl">Nightscout / server URL</label>
     <input type="text" id="nsUrl" placeholder="https://my-site.herokuapp.com" autocapitalize="off" autocomplete="off">
+    <p class="hint" data-t="nsHint">Other Nightscout-compatible servers work too, e.g. Juggluco or xDrip+ on this phone: http://127.0.0.1:17580 (allow “Local network” for the plugin).</p>
     <label for="nsToken" data-t="nsToken">Token (optional)</label>
     <input type="password" id="nsToken" autocapitalize="off" autocomplete="off">
   </div>
@@ -57,7 +58,8 @@
   var DE = {
     intro: 'Zeigt deinen Glukosewert auf jedem Watchface und jeder App, die Plugins unterstützen (health/glucose).',
     source: 'Datenquelle', ompUrl: 'iPump-mini-Server', fallback: 'Nightscout als Fallback',
-    nsUrl: 'Nightscout-URL', nsToken: 'Token (optional)', units: 'Einheit', save: 'Speichern',
+    srcNs: 'Nightscout / Andere', nsUrl: 'Nightscout-/Server-URL', nsToken: 'Token (optional)',
+    nsHint: 'Andere Nightscout-kompatible Server gehen auch, z. B. Juggluco oder xDrip+ auf diesem Handy: http://127.0.0.1:17580 (für das Plugin „Lokales Netzwerk“ erlauben).', units: 'Einheit', save: 'Speichern',
     starting: 'CGM-Plugin startet …', checking: 'Prüfe Verbindung …', saved: 'Gespeichert. Aktueller Wert: ',
     NO_URL: 'Bitte eine Nightscout-URL eintragen.', NO_DATA: 'Server erreichbar, aber kein Wert.',
     NO_CONN: 'Keine Verbindung – URL, Token und Berechtigungen prüfen.',
@@ -86,8 +88,10 @@
     $('ompUrl').value = s.ompUrl || ''; $('ompFallback').checked = !!s.ompFallback; $('units').value = s.units;
     showSource();
   }
-  var ERR_DE = { PERMISSION: 'keine Berechtigung', timeout: 'keine Antwort (Zeitüberschreitung)', NO_DATA: 'erreichbar, aber kein Wert' };
-  var ERR_EN = { PERMISSION: 'no permission', timeout: 'no answer (timeout)', NO_DATA: 'reachable, but no reading' };
+  var ERR_DE = { PERMISSION: 'keine Berechtigung', timeout: 'keine Antwort (Zeitüberschreitung)', NO_DATA: 'erreichbar, aber kein Wert',
+    'HTTP 401': 'Token/API-Secret falsch (HTTP 401)', 'HTTP 403': 'Token/API-Secret falsch oder fehlt (HTTP 403)' };
+  var ERR_EN = { PERMISSION: 'no permission', timeout: 'no answer (timeout)', NO_DATA: 'reachable, but no reading',
+    'HTTP 401': 'token/API secret wrong (HTTP 401)', 'HTTP 403': 'token/API secret wrong or missing (HTTP 403)' };
   function errText(e) { var m = de ? ERR_DE : ERR_EN; return m[e] || e; }
   function report(r) {
     if (!r || r.error) { say(r ? r.error : '?'); return; }

@@ -1,0 +1,6 @@
+# waf build state (contains the build environment)
+.lock-waf*
+plugin/build/.lock-waf*
+plugin/build/.wafpickle*
+plugin/build/c4che/
+plugin/build/config.log
