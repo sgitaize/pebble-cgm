@@ -10,6 +10,17 @@ var NOW = Date.now();
 
 var juggluco = require('./juggluco_mock.js');
 
+// What the Pebble app's plugin engine takes away (JsEngine.android.kt LOCKDOWN_JS, coredevices
+// mobileapp d35158c): reading any of these throws "<name> is not available to plugins".
+// fetch and localStorage are put back by the host. opts.timers: true = a host with timers (emulator).
+var BLOCKED = ['XMLHttpRequest', 'WebSocket', 'EventSource', 'Worker', 'SharedWorker', 'ServiceWorker',
+  'importScripts', 'postMessage', 'BroadcastChannel', 'RTCPeerConnection', 'webkitRTCPeerConnection', 'Audio',
+  'AudioContext', 'webkitAudioContext', 'Image', 'Notification', 'navigator', 'document', 'indexedDB',
+  'openDatabase', 'caches', 'sessionStorage', 'alert', 'confirm', 'prompt', 'open', 'print',
+  'requestAnimationFrame', 'MutationObserver', 'FileReader', 'Bluetooth', 'setTimeout', 'setInterval',
+  'clearTimeout', 'clearInterval', 'geolocation', 'speechSynthesis', 'getComputedStyle', 'matchMedia', 'screen',
+  'history', 'location', 'frames', 'parent', 'top', 'opener', 'self', 'window'];
+
 // One host per test: a fresh script run per request, as the Pebble app does, sharing localStorage.
 // routes: { urlPrefix: body } or, for a real HTTP server, { net: true }. opts.permissions:
 // granted permission keys; set = the network gate of the Pebble app (PluginNetworkPolicy):
@@ -22,7 +33,7 @@ function host(routes, opts) {
     var handlers = {};
     var ctx = {
       console: { log: function (m) { h.logs.push(m); } },
-      setTimeout: setTimeout, clearTimeout: clearTimeout, Promise: Promise, Date: Date,
+      Promise: Promise, Date: Date,
       localStorage: { getItem: function (k) { return k in store ? store[k] : null; },
                       setItem: function (k, v) { store[k] = String(v); }, removeItem: function (k) { delete store[k]; } },
       fetch: function (url) {
@@ -60,7 +71,14 @@ function host(routes, opts) {
         } }
       }
     };
-    vm.runInNewContext(SCRIPT, ctx);
+    if (opts.timers) { ctx.setTimeout = setTimeout; ctx.clearTimeout = clearTimeout; }
+    vm.createContext(ctx);
+    BLOCKED.forEach(function (key) {
+      if (opts.timers && (key === 'setTimeout' || key === 'clearTimeout')) return;
+      Object.defineProperty(ctx, key, { get: function () { throw new Error(key + ' is not available to plugins'); },
+                                        configurable: true });
+    });
+    vm.runInContext(SCRIPT, ctx);
     return handlers;
   }
   h.read = function () {
@@ -336,6 +354,22 @@ tests['URLs: scheme only added when missing, token appended once'] = async funct
     await h.config({ type: 'save', settings: { nsUrl: cases[i][0], nsToken: cases[i][1] } });
     assert.strictEqual(h.lastUrl, cases[i][2], cases[i][0]);
   }
+};
+
+tests['Pebble app lockdown: no timers, reading still works (user report 1.0.2)'] = async function () {
+  var h = host({ 'https://ns.example/pebble': ns(131, -2, 'Flat', 60) });   // default host = lockdown
+  var r = await h.config({ type: 'save', settings: { nsUrl: 'ns.example' } });
+  assert.strictEqual(r.status, 'OK', JSON.stringify(r));
+  assert.ok(!/not available/.test(JSON.stringify(r)), JSON.stringify(r));
+  assert.strictEqual(props(await h.read()).glucose.shortText.text, '131');
+};
+
+tests['with timers (emulator): a hanging server times out instead of blocking'] = async function () {
+  var h = host({ 'https://ns.example/pebble': 'hang' }, { timers: true });
+  var t0 = Date.now();
+  var r = await h.config({ type: 'save', settings: { nsUrl: 'ns.example' } });
+  assert.strictEqual(r.errors.nightscout, 'timeout');
+  assert.ok(Date.now() - t0 < 20000);
 };
 
 (async function () {

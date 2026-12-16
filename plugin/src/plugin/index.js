@@ -40,11 +40,24 @@ function settings() {
 }
 
 // ── Fetching ─────────────────────────────────────────────────────────────────
+/**
+ * The Pebble app gives plugins no timers: setTimeout/clearTimeout are getters that throw
+ * ("setTimeout is not available to plugins"). There the app's own limits apply (20 s per
+ * source request, its HTTP client's timeout); timers are only used where they exist.
+ */
+function timers() {
+  try {
+    if (typeof setTimeout === 'function' && typeof clearTimeout === 'function') return { set: setTimeout, clear: clearTimeout };
+  } catch (e) {}
+  return null;
+}
 function withTimeout(promise, ms) {
+  var t = timers();
+  if (!t) return promise;
   return new Promise(function (resolve, reject) {
-    var timer = setTimeout(function () { reject(new Error('timeout')); }, ms);
-    promise.then(function (v) { clearTimeout(timer); resolve(v); },
-                 function (e) { clearTimeout(timer); reject(e); });
+    var timer = t.set(function () { reject(new Error('timeout')); }, ms);
+    promise.then(function (v) { t.clear(timer); resolve(v); },
+                 function (e) { t.clear(timer); reject(e); });
   });
 }
 

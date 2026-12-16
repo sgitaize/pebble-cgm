@@ -63,7 +63,7 @@
     "name": "cgm-plugin",
     "shortName": "CGM",
     "longName": "CGM",
-    "versionLabel": "1.0.2",
+    "versionLabel": "1.0.3",
     "companyName": "sgitaize",
     "manifestVersion": 2,
     "resources": {

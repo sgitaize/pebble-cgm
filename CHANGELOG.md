@@ -1,6 +1,7 @@
 # Changelog
 
 ## 1.2.0 (unreleased)
+- **Plugin 1.0.3 – it never got a reading in the Pebble app:** the app gives plugins no timers (`setTimeout is not available to plugins`), and the request timeout used `setTimeout`. Timers are now only used where they exist; otherwise the app's own limits apply (20 s per request). The PC tests now run the plugin under the app's lockdown (the blocked globals from its `JsEngine`), which the emulator does not have.
 - **Local Nightscout servers (Juggluco, xDrip+) – [#1](https://github.com/sgitaize/pebble-cgm/issues/1):** a URL without a scheme now gets `http://` for local addresses (`127.0.0.1:17580`, `localhost`, LAN, `.local`) instead of `https://`, which Juggluco's plain-HTTP server can't answer. A pasted API path (`/api/v1/entries.json`, `/sgv.json`) is cut back to the base. Requests ask for `units=mg`.
 - **Fix delta from Juggluco:** its `bgdelta` is mg/dL with two decimals (`"3.00"`) even in mmol mode; it was taken for mmol/L and multiplied by 18. The delta's unit now follows the reading's unit. Plugin and `js/cgm.js`.
 - **Plugin 1.0.2:** the settings page checks the permission each server needs (*Local network* for the phone/LAN, *Internet* for a site) and explains HTTP 401/403 (token/API secret). The source is now called *Nightscout / Other*, with a hint for Juggluco/xDrip+ on the phone. Tests against `test/juggluco_mock.js`, a server reproducing Juggluco's `/pebble` from its source; emulator run with `MOCK=juggluco scripts/plugin_suite.sh`.
