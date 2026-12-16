@@ -24,8 +24,8 @@ PY
 # Fresh emulator for $PLAT only: stop its qemu/pypkjs and drop its data. Emulators of other
 # platforms (other sessions) keep running – no pkill, no `pebble wipe`.
 python3 - "$PLAT" <<'PY'
-import json, os, signal, sys
-plat, path = sys.argv[1], "/tmp/pb-emulator.json"
+import json, os, signal, sys, tempfile
+plat, path = sys.argv[1], os.path.join(tempfile.gettempdir(), "pb-emulator.json")
 try: state = json.load(open(path))
 except Exception: sys.exit(0)
 for ver in state.pop(plat, {}).values():
