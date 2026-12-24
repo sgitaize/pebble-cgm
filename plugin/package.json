@@ -1,7 +1,7 @@
 {
   "name": "cgm-plugin",
   "author": "sgitaize",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "keywords": [
     "pebble-plugin"
   ],
@@ -63,9 +63,13 @@
             ],
             "fallback": [
               "boolean"
+            ],
+            "next_wake": [
+              "timestamp",
+              "numericValue"
             ]
           },
-          "suggestedRefreshIntervalSec": 60
+          "suggestedRefreshIntervalSec": 20
         }
       ]
     }

@@ -1,0 +1,14 @@
+# project  configured on Thu Dec 24 09:20:39 2026 by
+# waf 2.1.4 (abi 20, python 30d0ff0 on linux)
+# using /root/workspace/scratch/pbhome/.local/share/pebble-sdk/SDKs/current/sdk-core/pebble/waf configure
+#
+----------------------------------------
+Setting top to
+/root/workspace/projects/pebble-cgm/repo/test/foreign-plugin
+----------------------------------------
+Setting out to
+/root/workspace/projects/pebble-cgm/repo/test/foreign-plugin/build
+----------------------------------------
+Checking for program 'webpack'
+/root/workspace/scratch/pbhome/.local/share/pebble-sdk/SDKs/current/node_modules/.bin/webpack
+find program=['webpack'] paths=['/root/workspace/scratch/pbhome/.local/share/pebble-sdk/SDKs/current/node_modules/.bin'] var='WEBPACK' -> ['/root/workspace/scratch/pbhome/.local/share/pebble-sdk/SDKs/current/node_modules/.bin/webpack']

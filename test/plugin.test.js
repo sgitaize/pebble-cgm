@@ -98,6 +98,13 @@ function ns(sgv, delta, direction, agoSec) {
 }
 function props(envelope) { return envelope.instances[0].properties; }
 
+/** Makes the next poll ask the server and moves other times of the fetch planning into the past. */
+function dueNow(h, back) {
+  var st = JSON.parse(h.store['cgm.state.v2'] || '{}');
+  Object.keys(back || {}).forEach(function (k) { st[k] -= back[k]; });
+  st.due = 0;
+  h.store['cgm.state.v2'] = JSON.stringify(st);
+}
 var tests = {};
 
 tests['Nightscout reading becomes health/glucose'] = async function () {
@@ -139,13 +146,12 @@ tests['iPump-mini asleep: last value stays, NO_APP after 15 min'] = async functi
   await h.config({ type: 'save', settings: { source: 'ipumpmini' } });
   assert.strictEqual(props(await h.read()).glucose.shortText.text, '120');
   delete routes['http://127.0.0.1:17580/pebble'];
+  dueNow(h);
   var p = props(await h.read());
   assert.strictEqual(p.glucose.shortText.text, '120');
   assert.strictEqual(p.status.shortText.text, 'OK');
   // failing while polled for 15 min (3+ tries): NO_APP
-  var fail = JSON.parse(h.store['cgm.fail.v1']);
-  fail.since -= 16 * 60000; fail.count = 5;
-  h.store['cgm.fail.v1'] = JSON.stringify(fail);
+  dueNow(h, { failSince: 16 * 60000, failCount: -4 });
   assert.strictEqual(props(await h.read()).status.shortText.text, 'NO_APP');
 };
 
@@ -155,9 +161,10 @@ tests['iPump-mini: no NO_APP after a pause without polls (disconnect)'] = async 
   await h.config({ type: 'save', settings: { source: 'ipumpmini' } });
   await h.read();
   delete routes['http://127.0.0.1:17580/pebble'];
+  dueNow(h);
   await h.read();                                   // a normal miss …
   var shift = function (key, field, ms) { var o = JSON.parse(h.store[key]); o[field] -= ms; h.store[key] = JSON.stringify(o); };
-  shift('cgm.fail.v1', 'since', 40 * 60000); shift('cgm.fail.v1', 'lastAt', 40 * 60000);   // … 40 min ago,
+  dueNow(h, { failSince: 40 * 60000, failAt: 40 * 60000 });   // … 40 min ago,
   shift('cgm.last.v1', 'fetchedAt', 40 * 60000); shift('cgm.last.v1', 'ts', 40 * 60);      // no polls since
   var p = props(await h.read());
   assert.strictEqual(p.status.shortText.text, 'OLD');
