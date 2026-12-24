@@ -5,6 +5,12 @@
 - **Glucose from other plugins:** source `plugin` falls back to `glucose/reading` (Pebblescout) when nothing serves `health/glucose`: `reading_time`, its trend words and a delta in mmol/L are understood. The face needs the `ReadGlucose` permission for it.
 - Tests: `test/fields.test.js`, `test/foreign-plugin/` with `scripts/fields_suite.sh` (emulator).
 
+## Plugin 1.0.4 (2026-12-24)
+- **Fix: iPump-mini readings missing for hours.** The Pebble app polls a plugin at a fixed interval and ignores `validUntilMs`. With 60 s, a divisor of the 5 min between pump updates, all polls could fall outside the ~25 s in which iPump-mini is reachable; after 15 min the plugin reported *Open iPump-mini* and dropped the value. It now polls every 20 s, and only makes a request when a reading can be there.
+- **Same fetch planning as the watch faces** (`js/cgm.js`): wake schedule, search after a missed window, fallback and NO_APP rules, learned Nightscout upload lag; 1-minute sensors are detected.
+- New property `next_wake`, so a face can have the plugin asked right at the wake.
+- `test/plugin.poll.test.js`: hours of polling against a sleeping app for every phase of the two rhythms.
+
 ## 1.2.0 (unreleased)
 - **Plugin 1.0.3 – it never got a reading in the Pebble app:** the app gives plugins no timers (`setTimeout is not available to plugins`), and the request timeout used `setTimeout`. Timers are now only used where they exist; otherwise the app's own limits apply (20 s per request). The PC tests now run the plugin under the app's lockdown (the blocked globals from its `JsEngine`), which the emulator does not have.
 - **Local Nightscout servers (Juggluco, xDrip+) – [#1](https://github.com/sgitaize/pebble-cgm/issues/1):** a URL without a scheme now gets `http://` for local addresses (`127.0.0.1:17580`, `localhost`, LAN, `.local`) instead of `https://`, which Juggluco's plain-HTTP server can't answer. A pasted API path (`/api/v1/entries.json`, `/sgv.json`) is cut back to the base. Requests ask for `units=mg`.

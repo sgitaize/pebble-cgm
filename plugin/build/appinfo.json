@@ -54,16 +54,20 @@
                     ],
                     "fallback": [
                         "boolean"
+                    ],
+                    "next_wake": [
+                        "timestamp",
+                        "numericValue"
                     ]
                 },
-                "suggestedRefreshIntervalSec": 60
+                "suggestedRefreshIntervalSec": 20
             }
         ]
     },
     "name": "cgm-plugin",
     "shortName": "CGM",
     "longName": "CGM",
-    "versionLabel": "1.0.3",
+    "versionLabel": "1.0.4",
     "companyName": "sgitaize",
     "manifestVersion": 2,
     "resources": {

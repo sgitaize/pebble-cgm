@@ -25,6 +25,7 @@ Or use `js/cgm.js` with `source: 'plugin'` – it maps the reading to the same `
 | `time` | timestamp (Unix s), shortText (`HH:MM`) | reading time |
 | `status` | shortText | `OK`, `OLD`, `NO_DATA`, `NO_CONN`, `NO_APP`, `NO_URL` |
 | `fallback` | boolean | value came from the Nightscout fallback |
+| `next_wake` | timestamp, numericValue (interval, s) | iPump-mini only: when the next reading can be fetched |
 
 Without a reading only `name`, `status`, `glucose.shortText` (`---`) and `summary` are set.
 

@@ -4,8 +4,11 @@
  *
  * Runs on the phone inside the Pebble app, started fresh for every request: no timers,
  * no state in variables. Settings, the last reading and the iPump-mini wake schedule live
- * in localStorage. The host polls every suggestedRefreshIntervalSec (60 s) while
- * something is subscribed; validUntilMs tells it when the next reading is due.
+ * in localStorage. While something is subscribed the host polls at a fixed interval,
+ * suggestedRefreshIntervalSec; it ignores validUntilMs. That interval has to be shorter than
+ * the ~25 s iPump-mini is reachable after a pump update: with 60 s, a divisor of the 5 min
+ * between updates, the polls could miss every window for hours. Polls that can't bring
+ * anything new are answered from storage.
  *
  * Sources (same as js/cgm.js): Nightscout GET <url>/pebble?units=mg[&token=…] – a
  * Nightscout site or a Nightscout-compatible server on the phone (Juggluco, xDrip+:
@@ -20,9 +23,8 @@ var SYNC_KEY = 'cgm.ompsync.v1';
 var SOURCE = 'health/glucose';
 var SENSOR_SEC = 300;
 var KEEP_LAST_MS = 15 * 60000;   // Nightscout: show the last value this long when it fails
-var FAIL_KEY = 'cgm.fail.v1';
-var GONE_MS = 15 * 60000;        // iPump-mini: NO_APP after failing this long, at least 3 tries …
-var GAP_MS = 7.5 * 60000;        // … counted only while polled: a longer pause starts anew
+var STATE_KEY = 'cgm.state.v2';  // fetch planning, see planOmp/planNightscout
+var GONE_MS = 15 * 60000;        // iPump-mini: NO_APP after failing this long, at least 3 tries
 var OMP_KEEP_MS = 6 * 3600000;   // until then the last value stays (status OLD by its age)
 var DEFAULTS = { source: 'nightscout', nsUrl: '', nsToken: '', ompUrl: 'http://127.0.0.1:17580',
                  ompFallback: false, units: 'mgdl' };
@@ -154,57 +156,136 @@ async function readPebble(url, timeoutMs) {
   var offsetMs = serverNow ? serverNow - Date.now() : 0;
   if (data && data.ompSync && data.ompSync.nextWake) {
     save(SYNC_KEY, { next: parseInt(data.ompSync.nextWake, 10) - offsetMs,
-                     interval: Math.max(60, parseInt(data.ompSync.intervalSec, 10) || 300) * 1000 });
+                     interval: Math.max(60, parseInt(data.ompSync.intervalSec, 10) || 300) * 1000,
+                     window: Math.max(10, parseInt(data.ompSync.windowSec, 10) || 25) * 1000 });
   }
   return { sgv: sgv, delta: parseDeltaMgdl(bg.bgdelta, bg.sgv || bg.glucose || bg.value), direction: String(bg.direction || bg.trend || ''),
            ts: ts || Math.floor((Date.now() + offsetMs) / 1000), fetchedAt: Date.now() };
 }
 
-/** The current reading, falling back to the stored one; never throws. */
-async function current() {
-  var s = settings();
+// ── When to fetch: the same planning as js/cgm.js ────────────────────────────
+// The watch faces run it on timers; here `state.due` is stored and checked on every poll.
+// state: {due, failSince, failAt, failCount, searchUntil, nsTryAt, nsOkAt, pending, status,
+//         lag, seenTs, fetchedAt, missed, sensor}
+
+/** iPump-mini: in a wake window ask on every poll, else at the next wake (+2 s); while
+ *  searching (missed window) every 15 s. */
+function planOmp(state, sync, now) {
+  if (!sync || !sync.next) { state.due = now + 5000; return; }
+  var next = sync.next;
+  while (next + sync.window + 10000 < now) next += sync.interval;
+  state.due = now >= next ? now + 3000 : Math.max(now + 1000, next + 2000);
+  if (now < state.searchUntil) state.due = Math.min(state.due, now + 15000);
+}
+
+/** iPump-mini did not answer. Returns true if the Nightscout fallback is to be asked now. */
+function ompFailed(state, sync, now, hasFallback) {
+  // Time without any attempt (watch disconnected, Pebble app suspended) is no evidence that
+  // iPump-mini is gone: after a gap longer than one wake interval start counting anew.
+  if (state.failSince && now - state.failAt > ((sync && sync.interval) || 300000) + 150000) state.failSince = 0;
+  if (!state.failSince) { state.failSince = now; state.failCount = 0; }
+  state.failAt = now; state.failCount++;
+  var known = sync && sync.next, since = now - state.failSince;
+  var missedWindow = known ? since > 45000 || since === 0 : since > 6 * 60000;
+  // The app's rhythm may have shifted: search for one interval (+1 min), again after 30 min.
+  if (known && (!state.searchUntil || now > state.searchUntil + 30 * 60000)) state.searchUntil = now + sync.interval + 60000;
+  if (hasFallback && missedWindow && now - (state.nsTryAt || 0) > 270000) return true;
+  if (since > GONE_MS && state.failCount >= 3 && now - (state.nsOkAt || 0) > GONE_MS) state.status = 'NO_APP';
+  return false;
+}
+
+/** Nightscout: learned upload lag, fetch when the next reading should have arrived. */
+function planNightscout(state, ts, now) {
+  if (!ts) { state.due = now + 60000; return; }
+  var nowSec = Math.floor(now / 1000);
+  // Sensor interval: the faces have a setting, here the first change of the reading tells
+  // (1 min: Libre 3, Juggluco). Until then ask once a minute.
+  if (state.seenTs && ts > state.seenTs && nowSec - state.fetchedAt < 150) state.sensor = ts - state.seenTs < 150 ? 60 : 300;
+  var sensor = state.sensor || 60;
+  if (state.seenTs && ts > state.seenTs) {
+    var sample = Math.max(0, nowSec - ts), lag = state.lag || 0;
+    var lower = state.missed ? state.fetchedAt - ts : -1;
+    if (state.missed && nowSec - state.fetchedAt <= 20) lag = sample > lag ? sample : Math.round((lag + sample) / 2);
+    else if (lower > lag) lag = Math.round((lower + sample) / 2);
+    else lag = Math.min(lag, sample);
+    state.lag = Math.min(lag, sensor);
+  }
+  state.missed = ts === state.seenTs;
+  state.seenTs = ts; state.fetchedAt = nowSec;
+  if (!state.sensor) { state.due = now + 50000; return; }
+  var due = ts + sensor + Math.max(30, (state.lag || 0) + 10), probe = ts + sensor + Math.max(30, Math.round((state.lag || 0) / 2));
+  var delay = due - nowSec;
+  if (due - probe >= 30 && probe > nowSec + 5) delay = probe - nowSec;
+  if (delay < 15) delay = nowSec - due > 120 ? 60 : 15;
+  if (delay > 900) delay = 300;
+  state.due = now + delay * 1000;
+}
+
+/** Answer without a request (or after a failed one). */
+function stored(omp, state, last, now) {
+  if (state.status === 'NO_APP') return { status: 'NO_APP' };
+  if (last && now - last.fetchedAt < (omp ? OMP_KEEP_MS : KEEP_LAST_MS)) return { status: ageStatus(last), reading: last };
+  return { status: state.status || 'NO_CONN' };
+}
+
+/** The current reading, falling back to the stored one; never throws. `force`: settings page. */
+async function current(force) {
+  var s = settings(), omp = s.source === 'ipumpmini';
   var ns = pebbleUrl(s.nsUrl, s.nsToken);
-  var last = load(LAST_KEY, null);
-  var reading = null, fallback = false;
-  try {
-    if (s.source === 'ipumpmini') {
-      // Both at once: a request while iOS suspends the app is answered when it wakes,
-      // so it gets most of the 20 s a plugin request may take.
-      var nsTry = s.ompFallback && ns ? readPebble(ns, 10000).catch(function (e) { errors.nightscout = describe(e); return null; }) : null;
+  if (!omp && !ns) return { status: 'NO_URL' };
+  var last = load(LAST_KEY, null), sync = load(SYNC_KEY, null), state = load(STATE_KEY, {});
+  var now = Date.now(), reading = null, askFallback = false;
+  if (sync && !sync.window) sync.window = 25000;
+  // (a due time far ahead = the phone's clock was changed)
+  if (!force && state.due && now < state.due && state.due - now < 16 * 60000) return stored(omp, state, last, now);
+
+  if (omp) {
+    // iOS may leave a request unanswered until the host ends this run after 20 s: such a run
+    // leaves `pending` behind and counts as failed.
+    if (state.pending && !force) askFallback = ompFailed(state, sync, state.pending, s.ompFallback && ns);
+    state.pending = now;
+    save(STATE_KEY, state);
+    if (!askFallback) {
       try {
         reading = await readPebble(pebbleUrl(s.ompUrl || DEFAULTS.ompUrl), 15000);
+        reading.fallback = false;
+        state.failSince = state.failCount = state.searchUntil = 0;
       } catch (e) {
         errors.ipumpmini = describe(e);
-        reading = nsTry ? await nsTry : null;
-        if (!reading) throw e;
-        fallback = true;
+        console.log('CGM: iPump-mini failed: ' + e);
+        askFallback = ompFailed(state, sync, now, s.ompFallback && ns) || (force && s.ompFallback && ns);
       }
-    } else if (ns) {
-      try { reading = await readPebble(ns, 15000); } catch (e) { errors.nightscout = describe(e); throw e; }
-    } else {
-      return { status: 'NO_URL' };
     }
-  } catch (e) {
-    console.log('CGM: ' + (s.source === 'ipumpmini' ? 'iPump-mini' : 'Nightscout') + ' failed: ' + e);
-    if (s.source === 'ipumpmini') {
-      // iPump-mini sleeps between pump updates: most requests fail, the last value stays good.
-      // Time without polls (watch disconnected, Pebble app suspended) does not count as
-      // failing; before, the first miss after such a pause showed NO_APP.
-      var now = Date.now(), fail = load(FAIL_KEY, null);
-      if (!fail || now - fail.lastAt > GAP_MS) fail = { since: now, count: 0 };
-      fail.count++; fail.lastAt = now;
-      save(FAIL_KEY, fail);
-      if (now - fail.since >= GONE_MS && fail.count >= 3) return { status: 'NO_APP' };
-      if (last && now - last.fetchedAt < OMP_KEEP_MS) return { status: ageStatus(last), reading: last };
-      return { status: 'NO_CONN' };
+    state.pending = 0;
+    if (askFallback) {
+      state.nsTryAt = now;
+      save(STATE_KEY, state);
+      try {
+        reading = await readPebble(ns, 10000);
+        reading.fallback = true;
+        state.nsOkAt = now;
+      } catch (e) { errors.nightscout = describe(e); console.log('CGM: Nightscout failed: ' + e); }
     }
-    if (last && Date.now() - last.fetchedAt < KEEP_LAST_MS) return { status: ageStatus(last), reading: last };
-    return { status: e.noData ? 'NO_DATA' : 'NO_CONN' };
+    sync = load(SYNC_KEY, null);
+    if (sync && !sync.window) sync.window = 25000;
+    planOmp(state, sync, now);
+  } else {
+    state.due = now + 60000;             // in case the host ends this run
+    save(STATE_KEY, state);
+    try {
+      reading = await readPebble(ns, 15000);
+      reading.fallback = false;
+      planNightscout(state, reading.ts, now);
+    } catch (e) {
+      errors.nightscout = describe(e);
+      console.log('CGM: Nightscout failed: ' + e);
+      state.status = e.noData ? 'NO_DATA' : 'NO_CONN';
+      planNightscout(state, 0, now);
+    }
   }
-  try { localStorage.removeItem(FAIL_KEY); } catch (e) {}
-  reading.fallback = fallback;
-  save(LAST_KEY, reading);
-  return { status: ageStatus(reading), reading: reading };
+  if (reading) { state.status = null; save(LAST_KEY, reading); last = reading; }
+  save(STATE_KEY, state);
+  return reading ? { status: ageStatus(reading), reading: reading } : stored(omp, state, last, now);
 }
 
 function ageStatus(reading) { return Date.now() / 1000 - reading.ts > SENSOR_SEC * 2 ? 'OLD' : 'OK'; }
@@ -256,6 +337,11 @@ function instance(result) {
                 longText: { text: summary + ' ' + unit + (result.status === 'OK' ? '' : ' (' + STATUS_TEXT[result.status] + ')') } };
   p.time = { shortText: { text: clock(r.ts) }, timestamp: { value: r.ts } };
   p.fallback = { boolean: { value: !!r.fallback } };
+  // Next iPump-mini wake: the watch can have the reading fetched right then
+  var sync = settings().source === 'ipumpmini' ? load(SYNC_KEY, null) : null;
+  if (sync && sync.next) {
+    p.next_wake = { timestamp: { value: Math.round(sync.next / 1000) }, numericValue: { value: Math.round(sync.interval / 1000), unit: 's' } };
+  }
   return { instanceId: 'current', properties: p };
 }
 
@@ -308,9 +394,9 @@ Pebble.registerConfigHandler(async function (message, respond) {
       var s = settings(), incoming = message.settings || {};
       Object.keys(DEFAULTS).forEach(function (k) { if (incoming[k] !== undefined) s[k] = incoming[k]; });
       save(SETTINGS_KEY, s);
-      try { [LAST_KEY, SYNC_KEY, FAIL_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
+      try { [LAST_KEY, SYNC_KEY, STATE_KEY].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
     }
-    var result = await current();
+    var result = await current(true);
     if (type === 'save') Pebble.refreshSources([SOURCE]);
     var inst = instance(result).properties;
     respond({ status: result.status, text: inst.summary.longText.text,
