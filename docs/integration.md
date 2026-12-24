@@ -1,7 +1,7 @@
 # Integration
 
 ## 1. Copy the files
-`scripts/sync.sh <watchface-repo>` copies `js/cgm.js` to `src/pkjs/` (or `src/js/`) and `c/cgm.{h,c}` to `src/c/`. Commit the copies; re-run after library updates. Set `"enableMultiJS": true` in `package.json`.
+`scripts/sync.sh <watchface-repo>` copies `js/cgm.js` and `js/fields.js` to `src/pkjs/` (or `src/js/`) and `c/cgm.{h,c}`, `c/fields.{h,c}` to `src/c/`. Commit the copies; re-run after library updates. Set `"enableMultiJS": true` in `package.json`.
 
 ## 2. Message keys
 Add to `messageKeys` in `package.json` (names are suggestions):
@@ -49,3 +49,11 @@ Messages with the same `key` replace each other while they wait. Plain `Pebble.s
 - Nightscout: a mock `/pebble` on `127.0.0.1` in the emulator.
 - iPump-mini: a mock that is reachable only 25 s every 120 s and returns `ompSync` – the watch should fetch ~3 s after each wake and not in between.
 - Fallback: no local server, Nightscout mock – one Nightscout request after ~7 min.
+
+## Plugin values in complications
+Lets the user put any text, number, time or on/off value of an installed Pebble plugin (weather, calendar, tasks, car …) into a slot. Pictures are not supported.
+
+1. Phone: `require('./fields')({ name, permissions, send })`, then `fields.set([...])` with one entry per slot (`null` = not a plugin value) on start and after a settings change. Options per slot: see the header of `js/fields.js`.
+2. Watch: message key for the texts, `fields_handle_inbox(iter, KEY)` in the inbox handler, `fields_text(slot, buf, sizeof(buf))` where the slot is drawn.
+3. Settings page: include `web/plugin-fields.js`, pass `'&sources=' + encodeURIComponent(JSON.stringify(fields.catalogue()))` in the URL fragment and store `picker.get()`.
+4. `usesPermissions`: a plugin can require a permission from its readers (`Calendar`, `Location`, Pebblescout's `ReadGlucose` …). Declare the ones you want (`"required": false`) and list the same names in `permissions`; sources needing others are left out of the catalogue.

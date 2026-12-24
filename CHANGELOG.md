@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0 (unreleased)
+- **Any plugin value in a complication:** `js/fields.js` subscribes to the chosen sources and cuts the text to the slot (segment fonts, numbers with as many digits as fit, times, on/off, series at the current time), `c/fields.{h,c}` keeps it on the watch (gone after an hour without confirmation), `web/plugin-fields.js` is the picker for the settings page.
+- **Glucose from other plugins:** source `plugin` falls back to `glucose/reading` (Pebblescout) when nothing serves `health/glucose`: `reading_time`, its trend words and a delta in mmol/L are understood. The face needs the `ReadGlucose` permission for it.
+- Tests: `test/fields.test.js`, `test/foreign-plugin/` with `scripts/fields_suite.sh` (emulator).
+
 ## 1.2.0 (unreleased)
 - **Plugin 1.0.3 – it never got a reading in the Pebble app:** the app gives plugins no timers (`setTimeout is not available to plugins`), and the request timeout used `setTimeout`. Timers are now only used where they exist; otherwise the app's own limits apply (20 s per request). The PC tests now run the plugin under the app's lockdown (the blocked globals from its `JsEngine`), which the emulator does not have.
 - **Local Nightscout servers (Juggluco, xDrip+) – [#1](https://github.com/sgitaize/pebble-cgm/issues/1):** a URL without a scheme now gets `http://` for local addresses (`127.0.0.1:17580`, `localhost`, LAN, `.local`) instead of `https://`, which Juggluco's plain-HTTP server can't answer. A pasted API path (`/api/v1/entries.json`, `/sgv.json`) is cut back to the base. Requests ask for `units=mg`.

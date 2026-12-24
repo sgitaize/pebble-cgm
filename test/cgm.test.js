@@ -257,10 +257,30 @@ tests['plugin: missing plugin = NO_URL, subscribes again after 5 min'] = functio
   var seen = [], cgm = pluginCgm(seen);
   cgm.start();
   cgm.subs[0].onError({ code: 'PLUGIN_UNAVAILABLE', message: 'No plugin' });
+  assert.deepStrictEqual(seen, [], 'other glucose source is tried first');
+  assert.strictEqual(cgm.subs[1].category + '/' + cgm.subs[1].item, 'glucose/reading');
+  cgm.subs[1].onError({ code: 'PLUGIN_UNAVAILABLE', message: 'No plugin' });
   assert.deepStrictEqual(seen, ['NO_URL']);
   advance(5 * 60000 + 1000);
-  assert.strictEqual(cgm.subs.length, 2);
+  assert.strictEqual(cgm.subs.length, 3);
+  assert.strictEqual(cgm.subs[2].category, 'health');
   assert.ok(cgm.subs[0].gone, 'old subscription ended');
+};
+
+tests['plugin: Pebblescout format (glucose/reading, mmol, reading_time, trend words)'] = function () {
+  setup();
+  var seen = [], cgm = pluginCgm(seen);
+  cgm.start();
+  cgm.subs[0].onError({ code: 'PLUGIN_UNAVAILABLE' });
+  var ts = Math.floor(now / 1000) - 180;
+  cgm.subs[1].onData({ instances: [{ instanceId: 'x', properties: {
+    glucose: { numericValue: { value: 7.9, unit: 'mmol/L' } }, delta: { numericValue: { value: -0.2, unit: 'mmol/L' } },
+    trend: { shortText: { text: 'Down' }, longText: { text: 'Falling slowly' } }, reading_time: { timestamp: { value: ts } } } }] });
+  var r = seen[0];
+  assert.strictEqual(r.sgvMgdl, 142); assert.ok(Math.abs(r.deltaMgdl + 3.6) < 0.01);
+  assert.strictEqual(r.direction, 'FortyFiveDown'); assert.strictEqual(r.ageMin, 3);
+  cgm.subs[1].onData({ instances: [{ instanceId: 'x', properties: { reading_time: { timestamp: { value: ts } } } }] });
+  assert.strictEqual(seen[1], 'NO_DATA');
 };
 
 tests['plugin: watch watchdog resubscribes only when readings stopped'] = function () {
