@@ -294,6 +294,32 @@ tests['plugin: watch watchdog resubscribes only when readings stopped'] = functi
   assert.strictEqual(cgm.subs.length, 2);
 };
 
+tests['plugin: iPump-mini wake times reach the watch, same reading is sent once'] = function () {
+  setup();
+  var seen = [], wakes = [], subs = [];
+  global.Pebble = { subscribeToSource: function (c) { subs.push(c); return { unsubscribe: function () { c.gone = true; } }; } };
+  var cgm = load()({ name: 't', settings: function () { return { source: 'plugin', sensorMin: 5 }; },
+    onReading: function (r) { seen.push(r); }, onStatus: function (c) { seen.push(c); },
+    onWakeSchedule: function (n, i) { wakes.push([n, i]); } });
+  cgm.start();
+  var ts = Math.floor(now / 1000) - 10, next = ts + 300;
+  function data() { subs[subs.length - 1].onData({ instances: [{ properties: { glucose: { numericValue: { value: 142, unit: 'mg/dL' } },
+    time: { timestamp: { value: ts } }, next_wake: { timestamp: { value: next }, numericValue: { value: 300, unit: 's' } } } }] }); }
+  data();
+  assert.deepStrictEqual(wakes, [[next, 300]]);
+  for (var i = 0; i < 10; i++) { advance(20000); data(); }
+  assert.strictEqual(seen.length, 1, 'no repeated messages'); assert.strictEqual(wakes.length, 1);
+  cgm.fetchNow();
+  assert.strictEqual(subs.length, 1, 'asleep: nothing to fetch');
+  advance(95000);                                   // past the wake: own timer
+  assert.strictEqual(subs.length, 2); assert.ok(subs[0].gone);
+  advance(6000); cgm.fetchNow();                    // request of the watch
+  assert.strictEqual(subs.length, 3);
+  ts += 300; next += 300; data();
+  assert.strictEqual(seen.length, 2); assert.strictEqual(wakes.length, 2);
+  cgm.stop();
+};
+
 tests['plugin: other sources do not subscribe'] = function () {
   setup();
   server = { handle: function () {} };
