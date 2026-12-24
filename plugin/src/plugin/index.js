@@ -163,6 +163,10 @@ async function readPebble(url, timeoutMs) {
            ts: ts || Math.floor((Date.now() + offsetMs) / 1000), fetchedAt: Date.now() };
 }
 
+/** Diagnosis over the developer connection (pebble logs). Never a URL: it can hold a token. */
+function log(message) { console.log('CGM ' + clock(Date.now() / 1000) + ' ' + String(message).replace(/https?:\/\/\S+/g, '<url>')); }
+function ago(ms, now) { return ms ? Math.round((now - ms) / 1000) + ' s' : '-'; }
+
 // ── When to fetch: the same planning as js/cgm.js ────────────────────────────
 // The watch faces run it on timers; here `state.due` is stored and checked on every poll.
 // state: {due, failSince, failAt, failCount, searchUntil, nsTryAt, nsOkAt, pending, status,
@@ -237,11 +241,20 @@ async function current(force) {
   var now = Date.now(), reading = null, askFallback = false;
   if (sync && !sync.window) sync.window = 25000;
   // (a due time far ahead = the phone's clock was changed)
-  if (!force && state.due && now < state.due && state.due - now < 16 * 60000) return stored(omp, state, last, now);
+  var gap = state.polledAt ? now - state.polledAt : 0;
+  if (gap > 45000) log('PAUSE: no poll for ' + Math.round(gap / 1000) + ' s (Pebble app suspended or not subscribed)');
+  state.polledAt = now;
+  if (!force && state.due && now < state.due && state.due - now < 16 * 60000) {
+    save(STATE_KEY, state);
+    var kept = stored(omp, state, last, now);
+    log('wait ' + Math.round((state.due - now) / 1000) + ' s, ' + kept.status + ', reading ' + (last ? ago(last.ts * 1000, now) : '-') + ' old');
+    return kept;
+  }
 
   if (omp) {
     // iOS may leave a request unanswered until the host ends this run after 20 s: such a run
     // leaves `pending` behind and counts as failed.
+    if (state.pending) log('last iPump-mini request ' + ago(state.pending, now) + ' ago was never answered');
     if (state.pending && !force) askFallback = ompFailed(state, sync, state.pending, s.ompFallback && ns);
     state.pending = now;
     save(STATE_KEY, state);
@@ -252,7 +265,7 @@ async function current(force) {
         state.failSince = state.failCount = state.searchUntil = 0;
       } catch (e) {
         errors.ipumpmini = describe(e);
-        console.log('CGM: iPump-mini failed: ' + e);
+        log('iPump-mini failed after ' + (Date.now() - now) + ' ms: ' + e);
         askFallback = ompFailed(state, sync, now, s.ompFallback && ns) || (force && s.ompFallback && ns);
       }
     }
@@ -264,7 +277,7 @@ async function current(force) {
         reading = await readPebble(ns, 10000);
         reading.fallback = true;
         state.nsOkAt = now;
-      } catch (e) { errors.nightscout = describe(e); console.log('CGM: Nightscout failed: ' + e); }
+      } catch (e) { errors.nightscout = describe(e); log('Nightscout failed after ' + (Date.now() - now) + ' ms: ' + e); }
     }
     sync = load(SYNC_KEY, null);
     if (sync && !sync.window) sync.window = 25000;
@@ -278,13 +291,16 @@ async function current(force) {
       planNightscout(state, reading.ts, now);
     } catch (e) {
       errors.nightscout = describe(e);
-      console.log('CGM: Nightscout failed: ' + e);
+      log('Nightscout failed after ' + (Date.now() - now) + ' ms: ' + e);
       state.status = e.noData ? 'NO_DATA' : 'NO_CONN';
       planNightscout(state, 0, now);
     }
   }
   if (reading) { state.status = null; save(LAST_KEY, reading); last = reading; }
   save(STATE_KEY, state);
+  if (reading) log((reading.fallback ? 'FALLBACK ' : 'OK ') + reading.sgv + ', ' + ago(reading.ts * 1000, now) + ' old, took ' + (Date.now() - now) + ' ms');
+  log('next request in ' + Math.round((state.due - now) / 1000) + ' s' + (omp && sync && sync.next ? ', wake known for ' + clock(sync.next / 1000) : '') +
+      (state.failSince ? ', failing ' + ago(state.failSince, now) + ' / ' + state.failCount + 'x' : '') + (state.searchUntil > now ? ', searching' : ''));
   return reading ? { status: ageStatus(reading), reading: reading } : stored(omp, state, last, now);
 }
 
