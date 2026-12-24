@@ -4,3 +4,4 @@ plugin/build/.lock-waf*
 plugin/build/.wafpickle*
 plugin/build/c4che/
 plugin/build/config.log
+test/foreign-plugin/build/
