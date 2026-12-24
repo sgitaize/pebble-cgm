@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 (unreleased)
+## 1.3.0 (2026-12-24)
 - **Any plugin value in a complication:** `js/fields.js` subscribes to the chosen sources and cuts the text to the slot (segment fonts, numbers with as many digits as fit, times, on/off, series at the current time), `c/fields.{h,c}` keeps it on the watch (gone after an hour without confirmation), `web/plugin-fields.js` is the picker for the settings page.
 - **Glucose from other plugins:** source `plugin` falls back to `glucose/reading` (Pebblescout) when nothing serves `health/glucose`: `reading_time`, its trend words and a delta in mmol/L are understood. The face needs the `ReadGlucose` permission for it.
 - Tests: `test/fields.test.js`, `test/foreign-plugin/` with `scripts/fields_suite.sh` (emulator).
