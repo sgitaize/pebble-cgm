@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 and plugin 1.0.6 (2026-12-25)
+- **Fix: a face using the CGM plugin stayed at NO_APP / OPEN APP until it was restarted.** With a NO_APP answer the plugin left out `next_wake`, the face forgot the rhythm and then dropped every request of the watch, because the (empty) answers were recent. At night those requests are the only thing that wakes the suspended phone app. Now every request of the watch runs the plugin and is passed on to the source once (property `ask_<time>`), and `next_wake` also comes without a reading.
+- **Fix: no way out without a known rhythm** (plugin and direct iPump-mini source): a watch that never got a wake schedule only asked every 3 min and could miss every window. The phone now sends a made-up wake, which starts the search of the watch.
+- A schedule or reading that got lost on the way to the watch is sent again with its next request.
+- Log lines for the developer connection (`pebble logs`).
+- `test/night.test.js`: library and plugin together, with a suspended phone app, outages, shifted rhythm and lost messages.
+
 ## 1.3.0 (2026-12-24)
 - **Any plugin value in a complication:** `js/fields.js` subscribes to the chosen sources and cuts the text to the slot (segment fonts, numbers with as many digits as fit, times, on/off, series at the current time), `c/fields.{h,c}` keeps it on the watch (gone after an hour without confirmation), `web/plugin-fields.js` is the picker for the settings page.
 - **Glucose from other plugins:** source `plugin` falls back to `glucose/reading` (Pebblescout) when nothing serves `health/glucose`: `reading_time`, its trend words and a delta in mmol/L are understood. The face needs the `ReadGlucose` permission for it.

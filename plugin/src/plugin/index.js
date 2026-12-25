@@ -173,13 +173,13 @@ function ago(ms, now) { return ms ? Math.round((now - ms) / 1000) + ' s' : '-'; 
 //         lag, seenTs, fetchedAt, missed, sensor}
 
 /** iPump-mini: in a wake window ask on every poll, else at the next wake (+2 s); while
- *  searching (missed window) every 15 s. */
+ *  searching (missed window) on every poll. */
 function planOmp(state, sync, now) {
   if (!sync || !sync.next) { state.due = now + 5000; return; }
   var next = sync.next;
   while (next + sync.window + 10000 < now) next += sync.interval;
   state.due = now >= next ? now + 3000 : Math.max(now + 1000, next + 2000);
-  if (now < state.searchUntil) state.due = Math.min(state.due, now + 15000);
+  if (now < state.searchUntil) state.due = Math.min(state.due, now + 10000);   // polls and requests come every 15-20 s
 }
 
 /** iPump-mini did not answer. Returns true if the Nightscout fallback is to be asked now. */
@@ -191,6 +191,9 @@ function ompFailed(state, sync, now, hasFallback) {
   state.failAt = now; state.failCount++;
   var known = sync && sync.next, since = now - state.failSince;
   var missedWindow = known ? since > 45000 || since === 0 : since > 6 * 60000;
+  // No schedule yet: a made-up wake starts the search of the watch (c/cgm.c: a missed wake is
+  // followed by one request every 15 s for 6 min), again after 30 min.
+  if (!known && (!state.guess || now - state.guess > 30 * 60000)) state.guess = now + 15000;
   // The app's rhythm may have shifted: search for one interval (+1 min), again after 30 min.
   if (known && (!state.searchUntil || now > state.searchUntil + 30 * 60000)) state.searchUntil = now + sync.interval + 60000;
   if (hasFallback && missedWindow && now - (state.nsTryAt || 0) > 270000) return true;
@@ -233,7 +236,7 @@ function stored(omp, state, last, now) {
 }
 
 /** The current reading, falling back to the stored one; never throws. `force`: settings page. */
-async function current(force) {
+async function current(force, ask) {
   var s = settings(), omp = s.source === 'ipumpmini';
   var ns = pebbleUrl(s.nsUrl, s.nsToken);
   if (!omp && !ns) return { status: 'NO_URL' };
@@ -244,7 +247,11 @@ async function current(force) {
   var gap = state.polledAt ? now - state.polledAt : 0;
   if (gap > 45000) log('PAUSE: no poll for ' + Math.round(gap / 1000) + ' s (Pebble app suspended or not subscribed)');
   state.polledAt = now;
-  if (!force && state.due && now < state.due && state.due - now < 16 * 60000) {
+  // A request of the watch (js/cgm.js: property ask_<time>) is passed on at once, like in the
+  // faces; the same marker comes with every later poll of that subscription and counts once.
+  var asked = !!(ask && ask !== state.ask);
+  if (asked) { state.ask = ask; log('asked by the watch'); }
+  if (!force && !asked && state.due && now < state.due && state.due - now < 16 * 60000) {
     save(STATE_KEY, state);
     var kept = stored(omp, state, last, now);
     log('wait ' + Math.round((state.due - now) / 1000) + ' s, ' + kept.status + ', reading ' + (last ? ago(last.ts * 1000, now) : '-') + ' old');
@@ -255,7 +262,15 @@ async function current(force) {
     // iOS may leave a request unanswered until the host ends this run after 20 s: such a run
     // leaves `pending` behind and counts as failed.
     if (state.pending) log('last iPump-mini request ' + ago(state.pending, now) + ' ago was never answered');
+    var guessed = state.guess;
     if (state.pending && !force) askFallback = ompFailed(state, sync, state.pending, s.ompFallback && ns);
+    if (state.guess !== guessed && !askFallback) {
+      // Requests hang and there is no schedule: this run would not be answered either. Answer
+      // once without a request, so that the watch gets the made-up wake and starts searching.
+      state.pending = 0; state.due = 0;
+      save(STATE_KEY, state);
+      return stored(omp, state, last, now);
+    }
     state.pending = now;
     save(STATE_KEY, state);
     if (!askFallback) {
@@ -336,6 +351,13 @@ function instance(result) {
   var unit = mmol ? 'mmol/L' : 'mg/dL';
   var r = result.reading;
   var p = { name: text('Glucose'), status: text(result.status) };
+  // Next iPump-mini wake: the watch has the reading fetched right then. Also without a reading:
+  // the face must not lose the rhythm while the app is gone.
+  var sync = null;
+  if (settings().source === 'ipumpmini') sync = load(SYNC_KEY, null) || { next: load(STATE_KEY, {}).guess, interval: SENSOR_SEC * 1000 };
+  if (sync && sync.next) {
+    p.next_wake = { timestamp: { value: Math.round(sync.next / 1000) }, numericValue: { value: Math.round(sync.interval / 1000), unit: 's' } };
+  }
   if (!r) {
     p.glucose = { shortText: { text: '---' }, longText: { text: STATUS_TEXT[result.status] || result.status } };
     p.summary = { shortText: { text: STATUS_TEXT[result.status] || '---' },
@@ -353,11 +375,6 @@ function instance(result) {
                 longText: { text: summary + ' ' + unit + (result.status === 'OK' ? '' : ' (' + STATUS_TEXT[result.status] + ')') } };
   p.time = { shortText: { text: clock(r.ts) }, timestamp: { value: r.ts } };
   p.fallback = { boolean: { value: !!r.fallback } };
-  // Next iPump-mini wake: the watch can have the reading fetched right then
-  var sync = settings().source === 'ipumpmini' ? load(SYNC_KEY, null) : null;
-  if (sync && sync.next) {
-    p.next_wake = { timestamp: { value: Math.round(sync.next / 1000) }, numericValue: { value: Math.round(sync.interval / 1000), unit: 's' } };
-  }
   return { instanceId: 'current', properties: p };
 }
 
@@ -376,7 +393,8 @@ function validUntil(result) {
 }
 
 Pebble.registerSourceHandler(async function (request, respond) {
-  var result = await current();
+  var ask = ((request && request.properties) || []).filter(function (p) { return /^ask_\d+$/.test(p); })[0];
+  var result = await current(false, ask);
   respond.data({ validUntilMs: validUntil(result), instances: [instance(result)] });
 });
 

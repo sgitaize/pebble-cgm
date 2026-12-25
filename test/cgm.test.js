@@ -283,15 +283,16 @@ tests['plugin: Pebblescout format (glucose/reading, mmol, reading_time, trend wo
   assert.strictEqual(seen[1], 'NO_DATA');
 };
 
-tests['plugin: watch watchdog resubscribes only when readings stopped'] = function () {
+tests['plugin: every request of the watch asks the plugin at once'] = function () {
   setup();
   var cgm = pluginCgm([]);
   cgm.start();
   cgm.fetchNow();
-  assert.strictEqual(cgm.subs.length, 1, 'fresh subscription kept');
-  advance(7 * 60000);
-  cgm.fetchNow();
   assert.strictEqual(cgm.subs.length, 2);
+  assert.ok(cgm.subs[0].gone);
+  assert.ok(cgm.subs[1].properties.some(function (p) { return /^ask_\d+$/.test(p); }), 'marked for the CGM plugin');
+  advance(1000); cgm.fetchNow();
+  assert.strictEqual(cgm.subs.length, 2, 'not twice within 4 s');
 };
 
 tests['plugin: iPump-mini wake times reach the watch, same reading is sent once'] = function () {
@@ -309,8 +310,6 @@ tests['plugin: iPump-mini wake times reach the watch, same reading is sent once'
   assert.deepStrictEqual(wakes, [[next, 300]]);
   for (var i = 0; i < 10; i++) { advance(20000); data(); }
   assert.strictEqual(seen.length, 1, 'no repeated messages'); assert.strictEqual(wakes.length, 1);
-  cgm.fetchNow();
-  assert.strictEqual(subs.length, 1, 'asleep: nothing to fetch');
   advance(95000);                                   // past the wake: own timer
   assert.strictEqual(subs.length, 2); assert.ok(subs[0].gone);
   advance(6000); cgm.fetchNow();                    // request of the watch
